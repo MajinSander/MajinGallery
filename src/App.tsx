@@ -9,10 +9,12 @@ import Viewer from './components/Viewer';
 import { useGamepadKeys } from './lib/gamepad';
 import { LibraryContext, useGallery, useHdrDisplay, useLibrary, useSettings, useUpdateStatus } from './lib/hooks';
 import AlbumPage from './pages/AlbumPage';
+import BurstsPage from './pages/BurstsPage';
 import GamePage from './pages/GamePage';
 import Home from './pages/Home';
 import SettingsPage from './pages/SettingsPage';
 import StoragePage, { type ArchiveRequest } from './pages/StoragePage';
+import TimelinePage from './pages/TimelinePage';
 import type { Item, Kind } from './types';
 
 type Route = NavTarget | { view: 'game'; appId: string; tab: Kind };
@@ -110,6 +112,10 @@ export default function App() {
         onArchive={() => setArchiveReq({ title: game.name, appId: game.appId, counts: game.counts })}
       />
     );
+  } else if (route.view === 'timeline') {
+    content = <TimelinePage index={index} onOpenItems={openItems} />;
+  } else if (route.view === 'bursts') {
+    content = <BurstsPage index={index} status={status} onOpenItems={openItems} />;
   } else if (route.view === 'storage') {
     content = <StoragePage index={index} onGame={openGame} onArchive={setArchiveReq} />;
   } else if (route.view === 'fav') {

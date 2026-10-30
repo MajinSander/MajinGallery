@@ -47,10 +47,36 @@ class Settings extends JsonStore {
   }
 }
 
-/** Favoritos y álbumes. Guardan ids de elementos del índice (estables mientras exista el archivo). */
+/**
+ * Favoritos, álbumes, notas y marcadores propios. Guardan ids de elementos del índice
+ * (estables mientras exista el archivo; se conservan al moverlo a Drive).
+ */
 class Library extends JsonStore {
   constructor(file) {
-    super(file, { favorites: [], albums: [] });
+    super(file, { favorites: [], albums: [], notes: {}, marks: {} });
+  }
+
+  async setNote(itemId, text) {
+    const clean = String(text || '').trim().slice(0, 2000);
+    if (clean) this.data.notes[itemId] = clean;
+    else delete this.data.notes[itemId];
+    await this.save();
+  }
+
+  /** Marcador propio en un vídeo, en el segundo t, con un texto opcional. */
+  async addMark(itemId, t, label) {
+    const mark = { id: crypto.randomBytes(4).toString('hex'), t: Math.max(0, +t || 0), label: String(label || '').trim().slice(0, 120) };
+    const list = [...(this.data.marks[itemId] || []), mark].sort((a, b) => a.t - b.t);
+    this.data.marks[itemId] = list;
+    await this.save();
+    return mark;
+  }
+
+  async removeMark(itemId, markId) {
+    const list = (this.data.marks[itemId] || []).filter((m) => m.id !== markId);
+    if (list.length) this.data.marks[itemId] = list;
+    else delete this.data.marks[itemId];
+    await this.save();
   }
 
   album(id) {

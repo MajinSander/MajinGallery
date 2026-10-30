@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Copy, FolderOpen, FolderPlus, ImageIcon, Info, Maximize, Minimize, Plus, Star, Sun, SunDim, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Columns2, Copy, FolderOpen, FolderPlus, ImageDown, ImageIcon, Info, Maximize, Minimize, Plus, Star, Sun, SunDim, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bytes, dateTime, duration } from '../lib/format';
 import { useLib } from '../lib/hooks';
@@ -16,9 +16,54 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+/** Nota libre del elemento: se guarda al salir del cuadro. */
+function NoteEditor({ itemId }: { itemId: string }) {
+  const { notes } = useLib();
+  const saved = notes[itemId] || '';
+  const [text, setText] = useState(saved);
+  useEffect(() => setText(saved), [itemId, saved]);
+  return (
+    <div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-faint">Nota</div>
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => text !== saved && window.gallery.library.setNote(itemId, text).catch(() => {})}
+        onKeyDown={(e) => e.stopPropagation()}
+        placeholder="Escribe algo para encontrarlo luego (se busca en la Línea temporal)…"
+        rows={3}
+        className="mt-1 w-full resize-y rounded bg-input px-2 py-1.5 text-sm text-normal outline-none ring-brand placeholder:text-faint focus:ring-1"
+      />
+    </div>
+  );
+}
+
+function OwnMarks({ itemId }: { itemId: string }) {
+  const { marks } = useLib();
+  const list = marks[itemId] || [];
+  return (
+    <div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-faint">Tus marcadores</div>
+      {!list.length && <div className="mt-0.5 text-sm text-muted">Pulsa B en el vídeo para añadir uno.</div>}
+      {list.map((m) => (
+        <div key={m.id} className="mt-1 flex items-center gap-2 text-sm">
+          <span className="size-2.5 shrink-0 rounded-full bg-sky-400" />
+          <span className="tabular-nums text-muted">{duration(m.t)}</span>
+          <span className="selectable min-w-0 flex-1 truncate text-normal">{m.label || '—'}</span>
+          <button type="button" onClick={() => window.gallery.library.removeMark(itemId, m.id).catch(() => {})} className="text-faint hover:text-danger-text" title="Quitar">
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function InfoPanel({ item, game, accountName }: { item: Item; game?: Game; accountName: string }) {
   return (
     <aside className="scroll-thin w-80 shrink-0 space-y-4 overflow-y-auto bg-side p-4">
+      <NoteEditor itemId={item.id} />
+      {item.kind !== 'shot' && <OwnMarks itemId={item.id} />}
       <Row label="Juego">{game?.name || item.appId}</Row>
       <Row label="Fecha">{dateTime(item.date)}</Row>
       {item.kind === 'shot' ? (
@@ -137,9 +182,11 @@ function AlbumMenu({ itemId, onClose, onDone }: { itemId: string; onClose: () =>
 
 const MAX_ZOOM = 8;
 
-function ShotView({ item, useOriginal }: { item: Shot; useOriginal: boolean }) {
+function ShotView({ item, useOriginal, compare }: { item: Shot; useOriginal: boolean; compare: boolean }) {
   const [loaded, setLoaded] = useState(false);
-  const orig = useOriginal && !!item.original;
+  // En el comparador, a la izquierda siempre va el original HDR y a la derecha la JPG de Steam.
+  const orig = (useOriginal || compare) && !!item.original;
+  const [split, setSplit] = useState(0.5);
   const src = orig ? `mg://orig/${item.id}` : `mg://full/${item.id}`;
   useEffect(() => setLoaded(false), [src]);
 
@@ -230,6 +277,36 @@ function ShotView({ item, useOriginal }: { item: Shot; useOriginal: boolean }) {
           draggable={!zoomed}
         />
       </div>
+      {compare && item.file && (
+        <>
+          <div className="pointer-events-none absolute inset-0" style={{ clipPath: `inset(0 0 0 ${split * 100}%)` }}>
+            <div className="absolute inset-0" style={transform}>
+              <img src={`mg://full/${item.id}`} alt="" className="absolute inset-0 h-full w-full object-contain" draggable={false} />
+            </div>
+          </div>
+          <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white/90 shadow-[0_0_8px_rgba(0,0,0,0.8)]" style={{ left: `${split * 100}%` }}>
+            <button
+              type="button"
+              title="Arrastra para comparar"
+              className="absolute top-1/2 left-1/2 grid size-9 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize place-items-center rounded-full bg-white text-rail shadow-lg"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!(e.buttons & 1)) return;
+                const r = boxRef.current!.getBoundingClientRect();
+                setSplit(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              <Columns2 className="size-4" />
+            </button>
+          </div>
+          <span className="pointer-events-none absolute left-3 top-3 rounded bg-black/70 px-2 py-1 text-xs font-semibold text-hdr">Original HDR</span>
+          <span className="pointer-events-none absolute right-3 top-3 rounded bg-black/70 px-2 py-1 text-xs font-semibold text-white">JPG de Steam (SDR)</span>
+        </>
+      )}
       {zoomed && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs tabular-nums text-white">
           {Math.round(z.s * 100)} % · doble clic o 0 para ajustar
@@ -266,6 +343,7 @@ export default function Viewer({
   const [fullscreen, setFullscreen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [albumMenu, setAlbumMenu] = useState(false);
+  const [compare, setCompare] = useState(false);
   const { fav } = useLib();
   const item = items[Math.min(i, items.length - 1)];
   const game = item ? games[item.appId] : undefined;
@@ -296,6 +374,7 @@ export default function Viewer({
       else if (e.key.toLowerCase() === 'i') setInfo((v) => !v);
       else if (e.key.toLowerCase() === 'h') setUseOriginal((v) => !v);
       else if (e.key.toLowerCase() === 's' && item) toggleFav(item.id);
+      else if (e.key.toLowerCase() === 'v' && item?.kind === 'shot') setCompare((v) => !v);
       else return;
       e.preventDefault();
     };
@@ -387,6 +466,19 @@ export default function Viewer({
               />
             )}
           </div>
+          {hasHdrOriginal && shot?.file && (
+            <IconButton title="Comparar HDR y SDR con una línea deslizante (V)" onClick={() => setCompare((v) => !v)} active={compare}>
+              <Columns2 className="size-5" />
+            </IconButton>
+          )}
+          {hasHdrOriginal && (
+            <IconButton
+              title="Guardar una versión SDR bien adaptada para compartir (más contraste y color que la JPG de Steam)"
+              onClick={() => act(window.gallery.item.exportSdr(item.id), 'Versión SDR guardada en Imágenes\\MajinGallery y copiada')}
+            >
+              <ImageDown className="size-5" />
+            </IconButton>
+          )}
           {shot?.file && (
             <IconButton title="Copiar imagen" onClick={() => act(window.gallery.item.copyImage(item.id), 'Imagen copiada')}>
               <ImageIcon className="size-5" />
@@ -416,7 +508,7 @@ export default function Viewer({
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1">
           {shot ? (
-            <ShotView item={shot} useOriginal={useOriginal} />
+            <ShotView item={shot} useOriginal={useOriginal} compare={compare && hasHdrOriginal && !!shot.file} />
           ) : (
             <Player key={item.id} item={video!} fullscreen={fullscreen} onToggleFullscreen={toggleFullscreen} />
           )}

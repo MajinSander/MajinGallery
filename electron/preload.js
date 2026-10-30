@@ -35,9 +35,12 @@ contextBridge.exposeInMainWorld('gallery', {
     startDrag: (id, which) => ipcRenderer.send('item:startDrag', id, which),
     saveFrame: (id, t, bytes) => call('frame:save', id, t, bytes),
     revealFile: (file) => call('file:reveal', file),
+    exportSdr: (id) => call('shot:exportSdr', id),
+    trash: (ids) => call('shots:trash', ids),
+    bursts: () => call('bursts:get'),
   },
   exports: {
-    start: (id, from, to) => call('export:start', id, from, to),
+    start: (id, from, to, opts) => call('export:start', id, from, to, opts),
     list: () => call('export:list'),
     cancel: (id) => call('export:cancel', id),
     dismiss: (id) => call('export:dismiss', id),
@@ -66,6 +69,9 @@ contextBridge.exposeInMainWorld('gallery', {
     deleteAlbum: (id) => call('lib:deleteAlbum', id),
     addToAlbum: (id, ids) => call('lib:addToAlbum', id, ids),
     removeFromAlbum: (id, ids) => call('lib:removeFromAlbum', id, ids),
+    setNote: (id, text) => call('lib:setNote', id, text),
+    addMark: (id, t, label) => call('lib:addMark', id, t, label),
+    removeMark: (id, markId) => call('lib:removeMark', id, markId),
   },
   storage: {
     get: () => call('storage:get'),

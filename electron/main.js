@@ -26,7 +26,8 @@ const steam = require('./lib/steam');
 const { scanAll } = require('./lib/indexer');
 const { Covers } = require('./lib/covers');
 const { SteamGuard } = require('./lib/guard');
-const { SegmentServer, Exporter, extractFrame, frameAt, safeName, stamp } = require('./lib/video');
+const { SegmentServer, Exporter, extractFrame, frameAt, hdrToSdr, safeName, stamp } = require('./lib/video');
+const { dhash, findBursts } = require('./lib/bursts');
 const { Updater, RELEASES_URL } = require('./lib/updater');
 const { Settings, Library } = require('./lib/store');
 const { Archiver, detectDriveRoots } = require('./lib/archive');
@@ -50,7 +51,9 @@ if (process.env.MG_USER_DATA) app.setPath('userData', process.env.MG_USER_DATA);
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mg', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
-app.setAppUserModelId('com.majingallery.app');
+// La versión sin empaquetar usa otra identidad: si comparte la de la app instalada,
+// Windows asocia a esa identidad el icono de electron.exe y lo enseña en la barra de tareas.
+app.setAppUserModelId(app.isPackaged ? 'com.majingallery.app' : 'com.majingallery.app.dev');
 
 let log;
 let P;
@@ -96,6 +99,7 @@ function start() {
     settings: path.join(userData, 'settings.json'),
     library: path.join(userData, 'library.json'),
     archive: path.join(userData, 'archive.json'),
+    hashes: path.join(userData, 'hashes.json'),
     covers: path.join(userData, 'covers'),
     thumbs: path.join(userData, 'thumbs'),
     frames: path.join(userData, 'frames'),
@@ -870,7 +874,7 @@ function registerIpc() {
     return { file };
   });
   handle('file:reveal', (file) => {
-    // Solo archivos que ha creado la app (fotogramas y exportaciones).
+    // Solo archivos que ha creado la app (fotogramas, capturas SDR y exportaciones).
     const ok = [P.stills, P.exports].some((d) => path.resolve(file).toLowerCase().startsWith(d.toLowerCase() + path.sep));
     if (!ok || !fs.existsSync(file)) throw new Error('El archivo ya no existe.');
     shell.showItemInFolder(file);
@@ -882,10 +886,10 @@ function registerIpc() {
     if (!j) throw new Error('Esa exportación ya no existe.');
     return j.pub;
   };
-  handle('export:start', (id, a, b) => {
+  handle('export:start', (id, a, b, opts) => {
     const it = itemOrThrow(id);
     if (it.kind === 'shot') throw new Error('Solo se pueden exportar vídeos.');
-    return exporter.start(it, gameName(it.appId), a, b);
+    return exporter.start(it, gameName(it.appId), a, b, opts || {});
   });
   handle('export:list', () => exporter.list());
   handle('export:cancel', (id) => exporter.cancel(id));
@@ -941,6 +945,66 @@ function registerIpc() {
     return setSettings({ archiveDir: dir });
   });
 
+  // --- Capturas HDR → SDR para compartir donde no entienden HDR ---
+  handle('shot:exportSdr', async (id) => {
+    const it = itemOrThrow(id);
+    const src = it.original && it.original.hdr ? it.original.file : null;
+    if (!src || !fs.existsSync(src)) throw new Error('Esta captura no tiene original HDR disponible.');
+    await fsp.mkdir(P.stills, { recursive: true });
+    const base = `${safeName(gameName(it.appId))} ${stamp(it.date)} SDR`;
+    let file = path.join(P.stills, `${base}.jpg`);
+    for (let n = 2; fs.existsSync(file); n++) file = path.join(P.stills, `${base} (${n}).jpg`);
+    await hdrToSdr(src, file);
+    const img = nativeImage.createFromPath(file);
+    if (!img.isEmpty()) await clipboard.write([new ClipboardItem({ 'image/png': new Blob([img.toPNG()], { type: 'image/png' }) })]);
+    return { file };
+  });
+
+  // --- Ráfagas: capturas casi iguales hechas seguidas ---
+  handle('bursts:get', async () => {
+    const hashes = (await readJson(P.hashes, {})) || {};
+    const shots = index.items.filter((i) => i.kind === 'shot' && !isMoved(i) && (i.file || (i.original && i.original.file)));
+    let changed = false;
+    for (const s of shots) {
+      if (hashes[s.id]) continue;
+      const t = await thumbFor(s);
+      const h = t && dhash(t);
+      if (h) {
+        hashes[s.id] = h;
+        changed = true;
+      }
+    }
+    if (changed) await writeJsonAtomic(P.hashes, hashes);
+    return findBursts(
+      shots.filter((s) => hashes[s.id]),
+      (id) => hashes[id],
+    );
+  });
+
+  // Las capturas descartadas van a la papelera de Windows (se pueden recuperar), nunca se borran del todo.
+  handle('shots:trash', async (ids) => {
+    await guard.assertCanModify();
+    let n = 0;
+    for (const id of ids || []) {
+      const it = byId.get(id);
+      if (!it || it.kind !== 'shot' || isMoved(it)) continue;
+      const files = [];
+      if (it.file) {
+        if (!/^\d{14}_\d+\.(jpe?g|png)$/i.test(path.basename(it.file))) continue;
+        files.push(it.file, path.join(path.dirname(it.file), 'thumbnails', path.basename(it.file)));
+      }
+      if (it.original && it.original.file) {
+        if (!/^\d+_\d{14}_\d+\.(avif|jxr|png|jpe?g)$/i.test(path.basename(it.original.file))) continue;
+        files.push(it.original.file);
+      }
+      for (const f of files) if (fs.existsSync(f)) await shell.trashItem(f);
+      n++;
+    }
+    log.info(`Papelera: ${n} capturas descartadas de ráfagas`);
+    rescan('papelera');
+    return n;
+  });
+
   // --- Favoritos y álbumes ---
   handle('lib:get', () => library.data);
   handle('lib:toggleFavorite', (id) => library.toggleFavorite(id));
@@ -949,6 +1013,9 @@ function registerIpc() {
   handle('lib:deleteAlbum', (id) => library.deleteAlbum(id));
   handle('lib:addToAlbum', (id, ids) => library.addToAlbum(id, ids));
   handle('lib:removeFromAlbum', (id, ids) => library.removeFromAlbum(id, ids));
+  handle('lib:setNote', (id, text) => library.setNote(id, text));
+  handle('lib:addMark', (id, t, label) => library.addMark(id, t, label));
+  handle('lib:removeMark', (id, markId) => library.removeMark(id, markId));
 
   handle('storage:get', () => storageInfo());
   handle('storage:clearCache', async () => {

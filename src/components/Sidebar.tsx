@@ -1,10 +1,17 @@
-import { FolderHeart, HardDrive, House, Plus, Search, Settings, Star } from 'lucide-react';
+import { CalendarDays, FolderHeart, HardDrive, House, Layers, Plus, Search, Settings, Star } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { plural } from '../lib/format';
 import { useLib } from '../lib/hooks';
 import type { Game } from '../types';
 
-export type NavTarget = { view: 'home' } | { view: 'fav' } | { view: 'album'; id: string } | { view: 'storage' } | { view: 'settings' };
+export type NavTarget =
+  | { view: 'home' }
+  | { view: 'timeline' }
+  | { view: 'fav' }
+  | { view: 'album'; id: string }
+  | { view: 'bursts' }
+  | { view: 'storage' }
+  | { view: 'settings' };
 
 function NavButton({ active, onClick, icon, children, extra }: { active: boolean; onClick: () => void; icon: React.ReactNode; children: React.ReactNode; extra?: React.ReactNode }) {
   return (
@@ -29,7 +36,7 @@ export default function Sidebar({
   onGame,
 }: {
   games: Game[];
-  /** 'home' | 'fav' | 'album:<id>' | 'storage' | 'settings' | appId */
+  /** 'home' | 'timeline' | 'fav' | 'album:<id>' | 'bursts' | 'storage' | 'settings' | appId */
   current: string;
   onNav: (t: NavTarget) => void;
   onGame: (appId: string) => void;
@@ -71,6 +78,9 @@ export default function Sidebar({
           <NavButton active={current === 'home'} onClick={() => onNav({ view: 'home' })} icon={<House className="size-5" />}>
             Biblioteca
           </NavButton>
+          <NavButton active={current === 'timeline'} onClick={() => onNav({ view: 'timeline' })} icon={<CalendarDays className="size-5" />}>
+            Línea temporal
+          </NavButton>
           <NavButton
             active={current === 'fav'}
             onClick={() => onNav({ view: 'fav' })}
@@ -81,6 +91,9 @@ export default function Sidebar({
           </NavButton>
           <NavButton active={current === 'storage'} onClick={() => onNav({ view: 'storage' })} icon={<HardDrive className="size-5" />}>
             Almacenamiento
+          </NavButton>
+          <NavButton active={current === 'bursts'} onClick={() => onNav({ view: 'bursts' })} icon={<Layers className="size-5" />}>
+            Ráfagas
           </NavButton>
           <NavButton active={current === 'settings'} onClick={() => onNav({ view: 'settings' })} icon={<Settings className="size-5" />}>
             Ajustes

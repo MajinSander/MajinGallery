@@ -111,6 +111,7 @@ export interface ExportJob {
   duration: number;
   missing: number;
   error: string | null;
+  exact?: boolean;
 }
 
 export type ArchiveMode = 'copy' | 'move';
@@ -157,9 +158,26 @@ export interface Album {
   updated: number;
 }
 
+/** Marcador propio (los de Steam están en VideoItem.markers). */
+export interface UserMark {
+  id: string;
+  t: number;
+  label: string;
+}
+
 export interface LibraryData {
   favorites: string[];
   albums: Album[];
+  notes: Record<string, string>;
+  marks: Record<string, UserMark[]>;
+}
+
+export interface Burst {
+  appId: string;
+  date: number;
+  ids: string[];
+  /** La sugerida para conservar. */
+  best: string;
 }
 
 export interface StorageInfo {
@@ -204,9 +222,12 @@ declare global {
         startDrag(id: string, which?: 'orig'): void;
         saveFrame(id: string, t: number, bytes: ArrayBuffer): Promise<{ file: string }>;
         revealFile(file: string): Promise<void>;
+        exportSdr(id: string): Promise<{ file: string }>;
+        trash(ids: string[]): Promise<number>;
+        bursts(): Promise<Burst[]>;
       };
       exports: {
-        start(id: string, from: number, to: number): Promise<ExportJob>;
+        start(id: string, from: number, to: number, opts?: { exact?: boolean }): Promise<ExportJob>;
         list(): Promise<ExportJob[]>;
         cancel(id: string): Promise<void>;
         dismiss(id: string): Promise<void>;
@@ -235,6 +256,9 @@ declare global {
         deleteAlbum(id: string): Promise<void>;
         addToAlbum(id: string, ids: string[]): Promise<void>;
         removeFromAlbum(id: string, ids: string[]): Promise<void>;
+        setNote(id: string, text: string): Promise<void>;
+        addMark(id: string, t: number, label: string): Promise<UserMark>;
+        removeMark(id: string, markId: string): Promise<void>;
       };
       storage: {
         get(): Promise<StorageInfo>;

@@ -1,10 +1,25 @@
-import { Camera, Download, LoaderCircle, Maximize, Minimize, Pause, Play, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react';
+import { Bookmark, Camera, Download, LoaderCircle, Maximize, Minimize, Pause, Play, StepBack, StepForward, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { duration as fmt } from '../lib/format';
+import { useLib } from '../lib/hooks';
 import { PlaybackError, SegmentPlayer } from '../lib/segmentPlayer';
 import type { VideoItem } from '../types';
 
 const VOL_KEY = 'mg.volume';
+const EXACT_KEY = 'mg.exactCut';
+// Las grabaciones de Steam van a 60 fps.
+const FRAME = 1 / 60;
+
+/** Tiempo con centésimas, para cuando se va fotograma a fotograma. */
+const fmtPrecise = (s: number) => `${fmt(s)}.${String(Math.floor((s % 1) * 100)).padStart(2, '0')}`;
+
+function loadFlag(key: string) {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function loadVolume() {
   try {
@@ -43,11 +58,13 @@ const btn = 'h-8 rounded-md px-2.5 text-sm text-white/85 hover:bg-white/10 hover
  * Tramo a exportar ajustado a fragmentos (igual que hace el proceso principal):
  * `a`/`b` son los puntos elegidos y `start`/`end` lo que realmente se exportará.
  */
-function exportRange(inPt: number | null, outPt: number | null, whole: number | null, dur: number, seg: number) {
+function exportRange(inPt: number | null, outPt: number | null, whole: number | null, dur: number, seg: number, exact: boolean) {
   let a = inPt ?? (whole !== null ? 0 : null);
   let b = outPt ?? whole;
   if (a === null || b === null) return null;
   if (b < a) [a, b] = [b, a];
+  // Corte exacto: se exporta justo lo marcado (recodificando); si no, se ajusta a fragmentos de 3 s.
+  if (exact) return { a, b: Math.max(b, a + FRAME), start: a, end: Math.max(b, a + FRAME) };
   const start = Math.floor(a / seg) * seg;
   const end = Math.min(dur, Math.max(start + seg, Math.ceil(b / seg) * seg));
   return { a, b, start, end };
@@ -83,7 +100,17 @@ export default function Player({
   const [inPt, setIn] = useState<number | null>(null);
   const [outPt, setOut] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const range = exportRange(inPt, outPt, item.kind === 'clip' ? dur : null, dur, item.stream.segDur);
+  const [exact, setExact] = useState(() => loadFlag(EXACT_KEY));
+  const range = exportRange(inPt, outPt, item.kind === 'clip' ? dur : null, dur, item.stream.segDur, exact);
+  // Marcadores propios (tecla B): se guardan en la biblioteca, no en Steam.
+  const { marks } = useLib();
+  const own = marks[item.id] || [];
+  const [markDraft, setMarkDraft] = useState<{ t: number; label: string } | null>(null);
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXACT_KEY, exact ? '1' : '0');
+    } catch { /* sin almacenamiento */ }
+  }, [exact]);
 
   useEffect(() => {
     const video = videoRef.current!;
@@ -147,7 +174,18 @@ export default function Player({
     [dur],
   );
 
-  // Teclado del reproductor: espacio/K, flechas para saltar 5 s (10 s con Mayús), M silencio.
+  // Fotograma a fotograma: pausa y avanza o retrocede 1/60 s.
+  const stepFrame = useCallback(
+    (d: number) => {
+      const v = videoRef.current!;
+      v.pause();
+      seek(v.currentTime + d * FRAME);
+    },
+    [seek],
+  );
+
+  // Teclado del reproductor: espacio/K, flechas para saltar 5 s (10 s con Mayús), M silencio,
+  // coma y punto fotograma a fotograma, B marcador propio.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
@@ -160,13 +198,18 @@ export default function Player({
       else if (e.key.toLowerCase() === 'i') setIn(v.currentTime);
       else if (e.key.toLowerCase() === 'o') setOut(v.currentTime);
       else if (e.key.toLowerCase() === 'c') captureFrame();
-      else return;
+      else if (e.key === ',') stepFrame(-1);
+      else if (e.key === '.') stepFrame(1);
+      else if (e.key.toLowerCase() === 'b') {
+        v.pause();
+        setMarkDraft({ t: v.currentTime, label: '' });
+      } else return;
       e.preventDefault();
       e.stopPropagation();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [toggle, seek]);
+  }, [toggle, seek, stepFrame]);
 
   // Los controles se esconden si el ratón no se mueve mientras se reproduce.
   const hideTimer = useRef<number>(0);
@@ -230,8 +273,18 @@ export default function Player({
   const startExport = () => {
     if (!range) return;
     window.gallery.exports
-      .start(item.id, range.a, range.b)
-      .then(() => flash('Exportando… lo verás abajo a la derecha'))
+      .start(item.id, range.a, range.b, { exact })
+      .then(() => flash(exact ? 'Exportando con corte exacto (recodificando con la gráfica)…' : 'Exportando… lo verás abajo a la derecha'))
+      .catch((e: Error) => flash(e.message));
+  };
+
+  const saveMark = () => {
+    if (!markDraft) return;
+    const { t: at, label } = markDraft;
+    setMarkDraft(null);
+    window.gallery.library
+      .addMark(item.id, at, label)
+      .then(() => flash(`Marcador en ${fmt(at)}`))
       .catch((e: Error) => flash(e.message));
   };
 
@@ -275,6 +328,36 @@ export default function Player({
             )}
           </div>
         </div>
+      )}
+
+      {markDraft && (
+        <form
+          className="animate-fade-in absolute bottom-28 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-lg bg-float p-2 shadow-xl ring-1 ring-black/50"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveMark();
+          }}
+        >
+          <Bookmark className="ml-1 size-4 text-sky-400" />
+          <span className="text-sm tabular-nums text-muted">{fmtPrecise(markDraft.t)}</span>
+          <input
+            autoFocus
+            value={markDraft.label}
+            onChange={(e) => setMarkDraft({ ...markDraft, label: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setMarkDraft(null);
+              }
+            }}
+            placeholder="Qué pasa aquí (opcional)…"
+            className="w-72 rounded bg-input px-2 py-1.5 text-sm text-normal outline-none placeholder:text-faint"
+          />
+          <button type="submit" className="rounded bg-brand px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-hover">
+            Guardar
+          </button>
+        </form>
       )}
 
       {notice && (
@@ -329,6 +412,23 @@ export default function Player({
               style={{ left: pct(m.t) }}
             />
           ))}
+          {own.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              title={`${m.label || 'Marcador tuyo'} · ${fmt(m.t)} (clic derecho para quitarlo)`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (e.button === 0) seek(m.t);
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                window.gallery.library.removeMark(item.id, m.id).then(() => flash('Marcador quitado'));
+              }}
+              className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-sky-400 ring-2 ring-black/60 hover:scale-125"
+              style={{ left: pct(m.t) }}
+            />
+          ))}
           <div
             className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 shadow group-hover:opacity-100"
             style={{ left: pct(t) }}
@@ -367,8 +467,26 @@ export default function Player({
             aria-label="Volumen"
           />
           <span className="ml-2 text-sm tabular-nums text-white/85">
-            {fmt(t)} / {fmt(dur)}
+            {playing ? fmt(t) : fmtPrecise(t)} / {fmt(dur)}
           </span>
+          <button type="button" onClick={() => stepFrame(-1)} className="ml-1 grid size-8 place-items-center rounded-md hover:bg-white/10" title="Fotograma anterior (,)">
+            <StepBack className="size-4" />
+          </button>
+          <button type="button" onClick={() => stepFrame(1)} className="grid size-8 place-items-center rounded-md hover:bg-white/10" title="Fotograma siguiente (.)">
+            <StepForward className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const v = videoRef.current!;
+              v.pause();
+              setMarkDraft({ t: v.currentTime, label: '' });
+            }}
+            className="grid size-8 place-items-center rounded-md hover:bg-white/10"
+            title="Añadir un marcador tuyo aquí (B)"
+          >
+            <Bookmark className="size-4" />
+          </button>
           {item.markers.length > 0 && <span className="ml-3 text-xs text-white/60">{item.markers.length} marcadores</span>}
           <button type="button" onClick={captureFrame} className="ml-2 grid size-9 place-items-center rounded-md hover:bg-white/10" title="Guardar este fotograma como imagen y copiarlo (C)">
             <Camera className="size-5" />
@@ -381,9 +499,19 @@ export default function Player({
             <button type="button" onClick={() => setOut(videoRef.current!.currentTime)} className={btn} title="Marcar el final del tramo aquí (O)">
               Fin
             </button>
+            <label
+              className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs ${exact ? 'bg-hdr/20 text-hdr' : 'text-white/70 hover:text-white'}`}
+              title="Corte exacto al fotograma: recodifica el tramo con la gráfica (calidad muy alta). Sin marcar, el corte se ajusta a trozos de 3 s pero copia el vídeo tal cual."
+            >
+              <input type="checkbox" className="accent-hdr" checked={exact} onChange={(e) => setExact(e.target.checked)} />
+              Exacto
+            </label>
             {range ? (
-              <span className="px-1.5 text-xs tabular-nums text-white/85" title="Los cortes se ajustan a los fragmentos de 3 s de Steam para no recodificar">
-                {fmt(range.start)} – {fmt(range.end)} · {fmt(range.end - range.start)}
+              <span
+                className="px-1.5 text-xs tabular-nums text-white/85"
+                title={exact ? 'Se exporta justo lo marcado' : 'Los cortes se ajustan a los fragmentos de 3 s de Steam para no recodificar'}
+              >
+                {exact ? `${fmtPrecise(range.start)} – ${fmtPrecise(range.end)}` : `${fmt(range.start)} – ${fmt(range.end)}`} · {fmt(range.end - range.start)}
               </span>
             ) : (
               <span className="px-1.5 text-xs text-white/55">Marca inicio y fin para exportar</span>
@@ -406,7 +534,7 @@ export default function Player({
               disabled={!range}
               onClick={startExport}
               className="ml-1 flex h-8 items-center gap-1.5 rounded-md bg-brand px-3 text-sm font-medium text-white hover:bg-brand/85 disabled:cursor-not-allowed disabled:opacity-40"
-              title="Guarda el tramo como MP4 con la calidad original, sin recodificar"
+              title={exact ? 'Guarda justo el tramo marcado como MP4 (recodificado a calidad muy alta)' : 'Guarda el tramo como MP4 con la calidad original, sin recodificar'}
             >
               <Download className="size-4" />
               {item.kind === 'clip' && inPt === null && outPt === null ? 'Exportar clip' : 'Exportar tramo'}

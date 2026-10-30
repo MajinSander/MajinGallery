@@ -52,7 +52,7 @@ export function useSettings() {
 
 /** Favoritos y álbumes. */
 export function useLibrary() {
-  const [lib, setLib] = useState<LibraryData>({ favorites: [], albums: [] });
+  const [lib, setLib] = useState<LibraryData>({ favorites: [], albums: [], notes: {}, marks: {} });
   useEffect(() => {
     window.gallery.library.get().then(setLib).catch(() => {});
     return window.gallery.on('library:updated', (l) => setLib({ ...l }));
@@ -61,7 +61,7 @@ export function useLibrary() {
 }
 
 /** Favoritos y álbumes al alcance de cualquier componente (mosaicos, visor…). */
-export const LibraryContext = createContext<LibraryData & { fav: Set<string> }>({ favorites: [], albums: [], fav: new Set() });
+export const LibraryContext = createContext<LibraryData & { fav: Set<string> }>({ favorites: [], albums: [], notes: {}, marks: {}, fav: new Set() });
 export const useLib = () => useContext(LibraryContext);
 
 /** Estado del actualizador (versión nueva descargándose, lista para instalar…). */

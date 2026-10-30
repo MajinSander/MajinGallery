@@ -89,8 +89,10 @@ function runFfmpeg(args, { signal, onStderr } = {}) {
     const p = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], { windowsHide: true });
     let err = '';
     p.stderr.on('data', (d) => {
-      err = (err + d).slice(-4000);
-      if (onStderr) onStderr(String(d));
+      const text = String(d);
+      // Las líneas de -progress (clave=valor) no son errores: no se guardan para el mensaje.
+      err = (err + text.split('\n').filter((l) => !/^\w+=/.test(l)).join('\n')).slice(-4000);
+      if (onStderr) onStderr(text);
     });
     const onAbort = () => p.kill();
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
@@ -107,6 +109,37 @@ function runFfmpeg(args, { signal, onStderr } = {}) {
 // Fotograma SDR para miniaturas. Si el vídeo es HDR (PQ/BT.2020) se adapta con un
 // tone-mapping; si no, solo se escala.
 const TONEMAP = 'zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,';
+
+// Codificadores HEVC de más rápido a más lento; se usa el primero que funcione en este PC.
+const ENCODERS = [
+  { name: 'hevc_nvenc', args: (hdr) => ['-c:v', 'hevc_nvenc', '-preset', 'p6', '-tune', 'hq', '-rc', 'vbr', '-cq', '18', '-b:v', '0', ...(hdr ? ['-profile:v', 'main10'] : [])] },
+  { name: 'hevc_amf', args: () => ['-c:v', 'hevc_amf', '-quality', 'quality', '-rc', 'cqp', '-qp_i', '18', '-qp_p', '20'] },
+  { name: 'hevc_qsv', args: () => ['-c:v', 'hevc_qsv', '-preset', 'slower', '-global_quality', '20'] },
+  { name: 'libx265', args: () => ['-c:v', 'libx265', '-preset', 'medium', '-crf', '18'] },
+];
+let encoderProbe = null;
+
+function videoEncoder() {
+  if (!encoderProbe) {
+    encoderProbe = (async () => {
+      for (const e of ENCODERS) {
+        try {
+          await runFfmpeg(['-f', 'lavfi', '-i', 'color=c=black:s=256x256:d=0.2', '-c:v', e.name, '-f', 'null', '-']);
+          return e;
+        } catch { /* no disponible en este PC */ }
+      }
+      return ENCODERS[ENCODERS.length - 1];
+    })();
+  }
+  return encoderProbe;
+}
+
+/** Captura HDR (AVIF/PNG en PQ) → JPG SDR con tone-mapping (más contraste y color que la JPG de Steam). */
+async function hdrToSdr(src, out) {
+  const vf = 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=pc,format=yuvj444p';
+  await runFfmpeg(['-i', src, '-frames:v', '1', '-vf', vf, '-q:v', '2', '-y', out]);
+  return out;
+}
 
 /** Número de 0 a 1 estable para cada id: la "portada al azar" no cambia en cada arranque. */
 const seeded = (id) => crypto.createHash('sha1').update(id).digest().readUInt32BE(0) / 0x100000000;
@@ -204,7 +237,8 @@ class Exporter extends EventEmitter {
     }
   }
 
-  async start(item, gameName, a, b) {
+  async start(item, gameName, a, b, opts = {}) {
+    if (opts.exact) return this.startExact(item, gameName, a, b);
     if (item.mp4) return this.startFromMp4(item, gameName, a, b);
     const s = item.stream;
     const range = segmentRange(s, a, b);
@@ -297,6 +331,71 @@ class Exporter extends EventEmitter {
     return { ...job.pub };
   }
 
+  /**
+   * Corte exacto al fotograma: hay que recodificar (los cortes sin recodificar solo
+   * pueden caer en fotogramas clave, cada 3 s). Se usa la gráfica (NVENC/AMF/QSV) a
+   * calidad muy alta; si no hay, x265.
+   */
+  async startExact(item, gameName, a, b) {
+    const [from, to] = a <= b ? [a, b] : [b, a];
+    const dur = Math.max(1 / 60, to - from);
+    const enc = await videoEncoder();
+    const file = await this.uniqueFile(`${safeName(gameName)} ${stamp(item.date + from * 1000)}`);
+    const part = `${file}.part`;
+    const id = crypto.randomBytes(6).toString('hex');
+    const ctrl = new AbortController();
+    const job = {
+      ctrl,
+      pub: { id, itemId: item.id, name: path.basename(file), file, state: 'running', progress: 0, size: 0, duration: dur, missing: 0, error: null, exact: true },
+    };
+    this.jobs.set(id, job);
+    this.emit('update', { ...job.pub });
+
+    let srcs = [];
+    const args = [];
+    if (item.mp4) {
+      // Buscar antes de -i con recodificación es exacto: ffmpeg decodifica desde el clave anterior y descarta.
+      args.push('-ss', String(from), '-i', item.mp4, '-t', String(dur), '-map', '0:v:0', '-map', '0:a:0?');
+    } else {
+      const s = item.stream;
+      const range = segmentRange(s, from, to);
+      const streams = s.acodec ? [0, 1] : [0];
+      srcs = await Promise.all(streams.map((k) => this.server.open(item.videoDir, s, k, range.from, range.to)));
+      for (const src of srcs) args.push('-seekable', '0', '-i', src.url);
+      // El archivo servido empieza en range.start: -ss de salida, relativo a eso, cae en el fotograma exacto.
+      args.push('-ss', String(from - range.start), '-t', String(dur), '-map', '0:v:0');
+      if (srcs[1]) args.push('-map', '1:a:0');
+    }
+    const color = item.hdr
+      ? ['-pix_fmt', 'p010le', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc']
+      : ['-pix_fmt', 'yuv420p', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'];
+    args.push(...enc.args(item.hdr), ...color, '-tag:v', 'hvc1', '-c:a', 'aac', '-b:a', '192k');
+    args.push('-movflags', '+faststart', '-metadata', `title=${gameName}`, '-progress', 'pipe:2', '-f', 'mp4', '-y', part);
+
+    (async () => {
+      const t0 = Date.now();
+      try {
+        await runFfmpeg(args, {
+          signal: ctrl.signal,
+          onStderr: (text) => {
+            const m = /out_time_us=(\d+)/.exec(text);
+            if (m) this.update(job, { progress: Math.min(0.99, +m[1] / 1e6 / dur) });
+          },
+        });
+        await fsp.rename(part, file);
+        this.update(job, { state: 'done', progress: 1, size: (await fsp.stat(file)).size });
+        this.log.info(`Exportado exacto (${enc.name}) ${file} (${dur.toFixed(2)} s) en ${Date.now() - t0} ms`);
+      } catch (e) {
+        await fsp.rm(part, { force: true }).catch(() => {});
+        if (!e.canceled) this.log.warn(`Exportación exacta fallida (${item.id}): ${e.message}`);
+        this.update(job, e.canceled ? { state: 'canceled' } : { state: 'error', error: e.message });
+      } finally {
+        for (const src of srcs) src.close();
+      }
+    })();
+    return { ...job.pub };
+  }
+
   /** Tramo de un vídeo que ya está en Drive como MP4: corte por fotograma clave, sin recodificar. */
   async startFromMp4(item, gameName, a, b) {
     const [from, to] = a <= b ? [a, b] : [b, a];
@@ -340,4 +439,4 @@ class Exporter extends EventEmitter {
   }
 }
 
-module.exports = { SegmentServer, Exporter, extractFrame, frameAt, segmentRange, chunkName, runFfmpeg, safeName, stamp, ffmpegPath };
+module.exports = { SegmentServer, Exporter, extractFrame, frameAt, hdrToSdr, videoEncoder, segmentRange, chunkName, runFfmpeg, safeName, stamp, ffmpegPath };

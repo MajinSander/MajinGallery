@@ -1,4 +1,4 @@
-import { Clapperboard, Cloud, CloudCheck, Star, Video } from 'lucide-react';
+import { Clapperboard, Cloud, CloudCheck, NotebookPen, Star, Video } from 'lucide-react';
 import { useState } from 'react';
 import { duration, time } from '../lib/format';
 import { useLib } from '../lib/hooks';
@@ -10,7 +10,8 @@ export const isHdr = (it: Item) => (it.kind === 'shot' ? !!it.original?.hdr : it
 export default function MediaTile({ item, game, onOpen, showGame = false }: { item: Item; game?: Game; onOpen: () => void; showGame?: boolean }) {
   // Si no se puede sacar miniatura (p. ej. Steam ya borró ese trozo), se usa el arte del juego.
   const [failed, setFailed] = useState(false);
-  const { fav } = useLib();
+  const { fav, notes, marks } = useLib();
+  const annotated = !!notes[item.id] || !!marks[item.id]?.length;
   const fallback = game?.hero || game?.header || null;
   const src = failed ? fallback : `mg://thumb/${item.id}`;
 
@@ -43,6 +44,11 @@ export default function MediaTile({ item, game, onOpen, showGame = false }: { it
         {item.kind !== 'shot' && item.live && <LiveBadge />}
       </div>
       <div className="absolute right-1.5 top-1.5 flex gap-1">
+        {annotated && (
+          <span className="grid size-5 place-items-center rounded bg-black/70" title={notes[item.id] || 'Tiene marcadores tuyos'}>
+            <NotebookPen className="size-3.5 text-white" />
+          </span>
+        )}
         {item.archive && <ArchiveBadge state={item.archive.state} />}
         {fav.has(item.id) && (
           <span className="grid size-5 place-items-center rounded bg-black/70" title="Favorito">
