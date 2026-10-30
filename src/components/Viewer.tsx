@@ -135,38 +135,113 @@ function AlbumMenu({ itemId, onClose, onDone }: { itemId: string; onClose: () =>
   );
 }
 
+const MAX_ZOOM = 8;
+
 function ShotView({ item, useOriginal }: { item: Shot; useOriginal: boolean }) {
   const [loaded, setLoaded] = useState(false);
   const orig = useOriginal && !!item.original;
   const src = orig ? `mg://orig/${item.id}` : `mg://full/${item.id}`;
   useEffect(() => setLoaded(false), [src]);
+
+  // Zoom con la rueda hacia donde apunta el ratón; arrastrar mueve la imagen ampliada.
+  // Se mantiene al cambiar entre HDR y SDR (H) para comparar el mismo detalle.
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [z, setZ] = useState({ s: 1, x: 0, y: 0 });
+  const drag = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+  useEffect(() => setZ({ s: 1, x: 0, y: 0 }), [item.id]);
+
+  const zoomAt = useCallback((factor: number, cx?: number, cy?: number) => {
+    const box = boxRef.current;
+    if (!box) return;
+    const w = box.clientWidth;
+    const h = box.clientHeight;
+    setZ(({ s, x, y }) => {
+      const s2 = Math.min(MAX_ZOOM, Math.max(1, s * factor));
+      if (s2 === 1) return { s: 1, x: 0, y: 0 };
+      const px = cx ?? w / 2;
+      const py = cy ?? h / 2;
+      return clampPan(s2, px - ((px - x) * s2) / s, py - ((py - y) * s2) / s, w, h);
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.target instanceof HTMLInputElement) return;
+      if (e.key === '+' || e.key === '=') zoomAt(1.25);
+      else if (e.key === '-') zoomAt(0.8);
+      else if (e.key === '0') setZ({ s: 1, x: 0, y: 0 });
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomAt]);
+
+  const point = (e: { clientX: number; clientY: number }) => {
+    const r = boxRef.current!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top] as const;
+  };
+  const zoomed = z.s > 1;
+
   // Arrastrar la imagen fuera (a Discord, al escritorio…) arrastra el archivo real que se está viendo.
   const onDrag = (e: React.DragEvent) => {
     e.preventDefault();
-    window.gallery.item.startDrag(item.id, orig ? 'orig' : undefined);
+    if (!zoomed) window.gallery.item.startDrag(item.id, orig ? 'orig' : undefined);
   };
+  const transform = { transform: `translate(${z.x}px, ${z.y}px) scale(${z.s})`, transformOrigin: '0 0' };
+
   return (
     // Ocupa todo el hueco disponible y la imagen se escala dentro sin recortarse ni deformarse.
-    <div className="absolute inset-0" onDragStart={onDrag}>
-      {/* La miniatura se ve al instante mientras carga la imagen grande (un AVIF HDR pesa ~8 MB). */}
-      {!loaded && <img src={`mg://thumb/${item.id}`} alt="" className="absolute inset-0 h-full w-full object-contain" />}
-      <img
-        key={src}
-        src={src}
-        alt=""
-        decoding="async"
-        // onLoad llega antes de decodificar; esperar a decode() evita un fogonazo en negro.
-        onLoad={(e) =>
-          e.currentTarget
-            .decode()
-            .catch(() => {})
-            .then(() => setLoaded(true))
-        }
-        className="absolute inset-0 h-full w-full object-contain"
-        draggable
-      />
+    <div
+      ref={boxRef}
+      className={`absolute inset-0 overflow-hidden ${zoomed ? (drag.current ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+      onDragStart={onDrag}
+      onWheel={(e) => zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, ...point(e))}
+      onDoubleClick={(e) => (zoomed ? setZ({ s: 1, x: 0, y: 0 }) : zoomAt(2.5, ...point(e)))}
+      onPointerDown={(e) => {
+        if (!zoomed || e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { px: e.clientX, py: e.clientY, x: z.x, y: z.y };
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        const box = boxRef.current!;
+        setZ((cur) => clampPan(cur.s, d.x + e.clientX - d.px, d.y + e.clientY - d.py, box.clientWidth, box.clientHeight));
+      }}
+      onPointerUp={() => (drag.current = null)}
+    >
+      <div className="absolute inset-0" style={transform}>
+        {/* La miniatura se ve al instante mientras carga la imagen grande (un AVIF HDR pesa ~8 MB). */}
+        {!loaded && <img src={`mg://thumb/${item.id}`} alt="" className="absolute inset-0 h-full w-full object-contain" />}
+        <img
+          key={src}
+          src={src}
+          alt=""
+          decoding="async"
+          // onLoad llega antes de decodificar; esperar a decode() evita un fogonazo en negro.
+          onLoad={(e) =>
+            e.currentTarget
+              .decode()
+              .catch(() => {})
+              .then(() => setLoaded(true))
+          }
+          className="absolute inset-0 h-full w-full object-contain"
+          draggable={!zoomed}
+        />
+      </div>
+      {zoomed && (
+        <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs tabular-nums text-white">
+          {Math.round(z.s * 100)} % · doble clic o 0 para ajustar
+        </div>
+      )}
     </div>
   );
+}
+
+/** Que la imagen ampliada no se pueda sacar del hueco: siempre cubre la vista. */
+function clampPan(s: number, x: number, y: number, w: number, h: number) {
+  return { s, x: Math.min(0, Math.max(w - w * s, x)), y: Math.min(0, Math.max(h - h * s, y)) };
 }
 
 export default function Viewer({

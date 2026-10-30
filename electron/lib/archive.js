@@ -105,8 +105,13 @@ class Archiver extends EventEmitter {
     this.entries = (j && j.entries) || {};
   }
 
-  async saveJournal() {
-    await writeJsonAtomic(this.file, { version: 1, entries: this.entries });
+  /** Los guardados van en fila: con dos copias a la vez (dos juegos) se pisaban. */
+  saveJournal() {
+    const next = (this.saving || Promise.resolve())
+      .catch(() => {})
+      .then(() => writeJsonAtomic(this.file, { version: 1, entries: this.entries }));
+    this.saving = next;
+    return next;
   }
 
   /** Copia del diario en la carpeta de Drive: si reinstalas el PC, la app recupera qué hay allí. */

@@ -100,7 +100,8 @@ async function readJson(file, fallback = null) {
 // Escritura atómica: tmp + rename, con reintentos por si el antivirus bloquea el archivo.
 async function writeJsonAtomic(file, data) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+  // Nombre único: dos guardados a la vez del mismo archivo no deben pisarse el temporal.
+  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`;
   await fsp.writeFile(tmp, JSON.stringify(data), 'utf8');
   for (let attempt = 0; ; attempt++) {
     try {

@@ -44,6 +44,7 @@ Solo funciona en Windows 10 y 11 de 64 bits. Para reproducir los clips hace falt
 |---|---|
 | <kbd>←</kbd> <kbd>→</kbd> / <kbd>RePág</kbd> <kbd>AvPág</kbd> | Captura anterior o siguiente (en un vídeo, las flechas avanzan o retroceden 5 s) |
 | <kbd>H</kbd> | Original HDR o JPG de Steam |
+| Rueda / <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> | Zoom en la captura (arrastrar para moverla, doble clic para ajustar) |
 | <kbd>I</kbd> / <kbd>O</kbd> | Inicio o fin del tramo que se va a exportar |
 | <kbd>C</kbd> | Guardar el fotograma del vídeo como imagen |
 | <kbd>S</kbd> | Favorito |
