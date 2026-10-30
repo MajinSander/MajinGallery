@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { GalleryIndex, Status } from '../types';
+import { createContext, useContext, useEffect, useState } from 'react';
+import type { GalleryIndex, LibraryData, Settings, Status, UpdateStatus } from '../types';
 
 /** Índice y estado que manda el proceso principal, siempre al día. */
 export function useGallery() {
@@ -38,4 +38,38 @@ export function useHdrDisplay() {
     return () => mq.removeEventListener('change', on);
   }, []);
   return hdr;
+}
+
+/** Ajustes de la app, al día con lo que cambie el proceso principal (p. ej. desde la bandeja). */
+export function useSettings() {
+  const [s, setS] = useState<Settings | null>(null);
+  useEffect(() => {
+    window.gallery.settings.get().then(setS).catch(() => {});
+    return window.gallery.on('settings:updated', setS);
+  }, []);
+  return s;
+}
+
+/** Favoritos y álbumes. */
+export function useLibrary() {
+  const [lib, setLib] = useState<LibraryData>({ favorites: [], albums: [] });
+  useEffect(() => {
+    window.gallery.library.get().then(setLib).catch(() => {});
+    return window.gallery.on('library:updated', (l) => setLib({ ...l }));
+  }, []);
+  return lib;
+}
+
+/** Favoritos y álbumes al alcance de cualquier componente (mosaicos, visor…). */
+export const LibraryContext = createContext<LibraryData & { fav: Set<string> }>({ favorites: [], albums: [], fav: new Set() });
+export const useLib = () => useContext(LibraryContext);
+
+/** Estado del actualizador (versión nueva descargándose, lista para instalar…). */
+export function useUpdateStatus() {
+  const [st, setSt] = useState<UpdateStatus | null>(null);
+  useEffect(() => {
+    window.gallery.updates.get().then(setSt).catch(() => {});
+    return window.gallery.on('update:status', setSt);
+  }, []);
+  return st;
 }

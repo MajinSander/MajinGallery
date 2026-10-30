@@ -1,4 +1,4 @@
-import { Download, LoaderCircle, Maximize, Minimize, Pause, Play, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react';
+import { Camera, Download, LoaderCircle, Maximize, Minimize, Pause, Play, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { duration as fmt } from '../lib/format';
 import { PlaybackError, SegmentPlayer } from '../lib/segmentPlayer';
@@ -12,6 +12,29 @@ function loadVolume() {
     if (v && typeof v.volume === 'number') return v as { volume: number; muted: boolean };
   } catch { /* sin almacenamiento */ }
   return { volume: 0.8, muted: false };
+}
+
+/**
+ * Fotograma de la vista previa. Mantiene el anterior mientras llega el nuevo, para que
+ * no parpadee al mover el ratón (cada fotograma lo genera ffmpeg la primera vez).
+ */
+function PreviewFrame({ id, t }: { id: string; t: number }) {
+  const src = `mg://frame/${id}/${t}`;
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const img = new Image();
+    img.onload = () => alive && setShown(src);
+    img.src = src;
+    return () => {
+      alive = false;
+    };
+  }, [src]);
+  return (
+    <div className="h-[108px] w-48 overflow-hidden rounded-md bg-black/80 ring-1 ring-white/25">
+      {shown && <img src={shown} alt="" className="h-full w-full object-cover" />}
+    </div>
+  );
 }
 
 const btn = 'h-8 rounded-md px-2.5 text-sm text-white/85 hover:bg-white/10 hover:text-white';
@@ -67,6 +90,24 @@ export default function Player({
     setError(null);
     setReady(false);
     setT(0);
+    // Lo que ya está solo en Drive es un MP4 normal: el <video> lo reproduce sin más.
+    if (item.mp4) {
+      const onMeta = () => {
+        setReady(true);
+        video.play().catch(() => {});
+      };
+      const onErr = () =>
+        setError(new PlaybackError('No se puede abrir el vídeo de la copia en Drive. ¿Está abierto Google Drive para escritorio?', 'network'));
+      video.addEventListener('loadedmetadata', onMeta, { once: true });
+      video.addEventListener('error', onErr);
+      video.src = `mg://file/${item.id}`;
+      return () => {
+        video.removeEventListener('loadedmetadata', onMeta);
+        video.removeEventListener('error', onErr);
+        video.removeAttribute('src');
+        video.load();
+      };
+    }
     const player = new SegmentPlayer(video, `mg://media/${item.id}`, item.stream, setError);
     player
       .open()
@@ -118,6 +159,7 @@ export default function Player({
       else if (e.key.toLowerCase() === 'm') setVol((s) => ({ ...s, muted: !s.muted }));
       else if (e.key.toLowerCase() === 'i') setIn(v.currentTime);
       else if (e.key.toLowerCase() === 'o') setOut(v.currentTime);
+      else if (e.key.toLowerCase() === 'c') captureFrame();
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -160,6 +202,31 @@ export default function Player({
     setNotice(msg);
     window.setTimeout(() => setNotice(null), 2500);
   };
+  // Fotograma actual tal y como se ve, a resolución completa → PNG en Imágenes\MajinGallery y al portapapeles.
+  const captureFrame = () => {
+    const v = videoRef.current!;
+    if (!v.videoWidth) return;
+    const c = document.createElement('canvas');
+    c.width = v.videoWidth;
+    c.height = v.videoHeight;
+    c.getContext('2d')!.drawImage(v, 0, 0);
+    const at = v.currentTime;
+    const save = async (blob: Blob | null) => {
+      if (!blob) return flash('No se ha podido capturar el fotograma.');
+      try {
+        await window.gallery.item.saveFrame(item.id, at, await blob.arrayBuffer());
+        flash('Fotograma guardado en Imágenes\\MajinGallery y copiado');
+      } catch (e) {
+        flash((e as Error).message);
+      }
+    };
+    try {
+      c.toBlob(save, 'image/png');
+    } catch (e) {
+      flash(`No se ha podido capturar el fotograma: ${(e as Error).message}`);
+    }
+  };
+
   const startExport = () => {
     if (!range) return;
     window.gallery.exports
@@ -183,6 +250,8 @@ export default function Player({
         onTimeUpdate={onTime}
         onProgress={onTime}
         playsInline
+        // Sin esto, el fotograma de un MP4 servido por mg:// "contamina" el canvas y no se puede capturar.
+        crossOrigin="anonymous"
       />
 
       {(!ready || waiting) && !error && (
@@ -266,10 +335,11 @@ export default function Player({
           />
           {hover !== null && (
             <div
-              className="pointer-events-none absolute bottom-5 -translate-x-1/2 rounded bg-black/90 px-1.5 py-0.5 text-xs tabular-nums text-white"
-              style={{ left: pct(hover) }}
+              className="pointer-events-none absolute bottom-5 flex -translate-x-1/2 flex-col items-center gap-1"
+              style={{ left: `clamp(100px, ${pct(hover)}, calc(100% - 100px))` }}
             >
-              {fmt(hover)}
+              <PreviewFrame id={item.id} t={Math.floor(hover / item.stream.segDur) * item.stream.segDur} />
+              <span className="rounded bg-black/90 px-1.5 py-0.5 text-xs tabular-nums text-white">{fmt(hover)}</span>
             </div>
           )}
         </div>
@@ -300,6 +370,9 @@ export default function Player({
             {fmt(t)} / {fmt(dur)}
           </span>
           {item.markers.length > 0 && <span className="ml-3 text-xs text-white/60">{item.markers.length} marcadores</span>}
+          <button type="button" onClick={captureFrame} className="ml-2 grid size-9 place-items-center rounded-md hover:bg-white/10" title="Guardar este fotograma como imagen y copiarlo (C)">
+            <Camera className="size-5" />
+          </button>
 
           <div className="ml-auto flex items-center gap-1">
             <button type="button" onClick={() => setIn(videoRef.current!.currentTime)} className={btn} title="Marcar el inicio del tramo aquí (I)">

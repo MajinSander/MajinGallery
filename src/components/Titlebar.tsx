@@ -1,5 +1,4 @@
-import { ArrowDownToLine, LoaderCircle, Lock, RefreshCw, RotateCw, Sun, SunDim } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowDownToLine, LoaderCircle, Lock, RefreshCw, RotateCw, Sun, SunDim, Tv } from 'lucide-react';
 import logo from '../assets/logo.png';
 import type { Status, UpdateStatus } from '../types';
 
@@ -24,12 +23,7 @@ function SteamChip({ running }: { running: boolean | null | undefined }) {
 }
 
 /** Aviso de versión nueva: se descarga sola y se instala al reiniciar (o al cerrar la app). */
-function UpdateChip() {
-  const [st, setSt] = useState<UpdateStatus | null>(null);
-  useEffect(() => {
-    window.gallery.updates.get().then(setSt).catch(() => {});
-    return window.gallery.on('update:status', setSt);
-  }, []);
+function UpdateChip({ st }: { st: UpdateStatus | null }) {
   if (!st) return null;
   if (st.state === 'downloading') {
     return (
@@ -55,7 +49,19 @@ function UpdateChip() {
   return null;
 }
 
-export default function Titlebar({ status, hdrDisplay, onRescan }: { status: Status | null; hdrDisplay: boolean; onRescan: () => void }) {
+export default function Titlebar({
+  status,
+  hdrDisplay,
+  update,
+  onRescan,
+  onTv,
+}: {
+  status: Status | null;
+  hdrDisplay: boolean;
+  update: UpdateStatus | null;
+  onRescan: () => void;
+  onTv: () => void;
+}) {
   return (
     <header className="drag flex h-8 shrink-0 items-center gap-4 bg-rail pl-3 pr-[150px] text-xs">
       <div className="flex items-center gap-2 font-semibold text-strong">
@@ -63,8 +69,17 @@ export default function Titlebar({ status, hdrDisplay, onRescan }: { status: Sta
         MajinGallery
       </div>
       <div className="ml-auto flex items-center gap-4">
-        <UpdateChip />
+        <UpdateChip st={update} />
         <SteamChip running={status?.steamRunning} />
+        <button
+          type="button"
+          onClick={onTv}
+          className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-muted hover:bg-white/10 hover:text-strong"
+          title="Modo TV: pantalla completa para manejar con el mando (Start en el mando)"
+        >
+          <Tv className="size-3.5" />
+          Modo TV
+        </button>
         <span
           className={`flex items-center gap-1.5 ${hdrDisplay ? 'text-hdr' : 'text-muted'}`}
           title={

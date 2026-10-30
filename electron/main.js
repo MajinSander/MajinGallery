@@ -1,8 +1,24 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, screen, protocol, net, Menu, clipboard, ClipboardItem, nativeImage } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  shell,
+  screen,
+  protocol,
+  net,
+  Menu,
+  Tray,
+  Notification,
+  dialog,
+  clipboard,
+  ClipboardItem,
+  nativeImage,
+} = require('electron');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const { Readable } = require('stream');
 const { pathToFileURL } = require('url');
 
 const { createLogger, debounce, readJson, writeJsonAtomic, readFileRetry } = require('./lib/util');
@@ -10,17 +26,23 @@ const steam = require('./lib/steam');
 const { scanAll } = require('./lib/indexer');
 const { Covers } = require('./lib/covers');
 const { SteamGuard } = require('./lib/guard');
-const { SegmentServer, Exporter, extractFrame } = require('./lib/video');
+const { SegmentServer, Exporter, extractFrame, frameAt, safeName, stamp } = require('./lib/video');
 const { Updater, RELEASES_URL } = require('./lib/updater');
+const { Settings, Library } = require('./lib/store');
+const { Archiver, detectDriveRoots } = require('./lib/archive');
 
 const DEV = process.argv.includes('--dev');
+const HIDDEN = process.argv.includes('--hidden');
 const DEV_URL = process.env.MG_DEV_URL || 'http://127.0.0.1:3100';
 const TITLEBAR_HEIGHT = 32;
 const BAR = '#1e1f22';
 const SYMBOL = '#b5bac1';
 const INDEX_VERSION = 1;
 const THUMB_SIZE = 640;
+const PREVIEW_WIDTH = 320;
 const MEDIA_NAME = /^(init-stream\d+|chunk-stream\d+-\d+)\.m4s$/;
+const ICON = path.join(__dirname, '../build/icon.png');
+const PORTABLE = process.env.PORTABLE_EXECUTABLE_FILE || null;
 
 // Carpeta de datos alternativa para pruebas.
 if (process.env.MG_USER_DATA) app.setPath('userData', process.env.MG_USER_DATA);
@@ -33,11 +55,16 @@ app.setAppUserModelId('com.majingallery.app');
 let log;
 let P;
 let win = null;
+let tray = null;
+let quitting = false;
 let covers;
 let guard;
 let segServer;
 let exporter;
 let updater;
+let settings;
+let library;
+let archiver;
 let index = null; // { scannedAt, games, items }
 let byId = new Map();
 let scanCache = {};
@@ -46,6 +73,7 @@ let ctx = { root: null, accounts: [] };
 let scanning = false;
 let scanQueued = false;
 let lastError = null;
+let seenThisSession = null; // ids vistos desde que se abrió la app, para avisar de lo nuevo
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -56,7 +84,7 @@ if (!app.requestSingleInstanceLock()) {
 function start() {
   const userData = app.getPath('userData');
   log = createLogger(path.join(userData, 'majingallery.log'));
-  log.info(`=== MajinGallery ${app.getVersion()}${DEV ? ' (dev)' : ''} ===`);
+  log.info(`=== MajinGallery ${app.getVersion()}${DEV ? ' (dev)' : ''}${PORTABLE ? ' (portable)' : ''} ===`);
   process.on('uncaughtException', (e) => log.error('uncaughtException', e));
   process.on('unhandledRejection', (e) => log.error('unhandledRejection', e));
 
@@ -65,21 +93,29 @@ function start() {
     index: path.join(userData, 'index.json'),
     names: path.join(userData, 'names.json'),
     window: path.join(userData, 'window-state.json'),
+    settings: path.join(userData, 'settings.json'),
+    library: path.join(userData, 'library.json'),
+    archive: path.join(userData, 'archive.json'),
     covers: path.join(userData, 'covers'),
     thumbs: path.join(userData, 'thumbs'),
+    frames: path.join(userData, 'frames'),
+    exports: path.join(app.getPath('videos'), 'MajinGallery'),
+    stills: path.join(app.getPath('pictures'), 'MajinGallery'),
   };
 
-  app.on('second-instance', () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-  });
+  app.on('second-instance', () => showWindow());
+  app.on('before-quit', () => (quitting = true));
   app.on('window-all-closed', () => app.quit());
 
   app.whenReady().then(async () => {
     covers = new Covers(P.covers, { log, fetchImpl: (url, opts) => net.fetch(url, opts) });
     names = (await readJson(P.names, {})) || {};
+    settings = new Settings(P.settings);
+    library = new Library(P.library);
+    await Promise.all([settings.load(), library.load()]);
+    settings.on('change', (s) => send('settings:updated', publicSettings(s)));
+    library.on('change', (l) => send('library:updated', l));
+
     const saved = await readJson(P.index, null);
     if (saved && saved.version === INDEX_VERSION && saved.index) {
       setIndex(saved.index);
@@ -87,7 +123,7 @@ function start() {
     }
 
     segServer = new SegmentServer(log);
-    exporter = new Exporter({ server: segServer, log, outDir: path.join(app.getPath('videos'), 'MajinGallery') });
+    exporter = new Exporter({ server: segServer, log, outDir: P.exports });
     exporter.on('update', (job) => send('export:update', job));
 
     updater = new Updater({
@@ -95,7 +131,7 @@ function start() {
       version: app.getVersion(),
       // Solo la app empaquetada se actualiza; MG_NO_UPDATE lo desactiva para pruebas.
       enabled: app.isPackaged && !process.env.MG_NO_UPDATE,
-      portable: !!process.env.PORTABLE_EXECUTABLE_FILE,
+      portable: !!PORTABLE,
       fetchImpl: (url, opts) => net.fetch(url, opts),
     });
     updater.on('change', (st) => send('update:status', st));
@@ -108,19 +144,33 @@ function start() {
     });
     guard.start();
 
+    archiver = new Archiver({ log, server: segServer, guard, file: P.archive, getRoot: () => settings.data.archiveDir });
+    await archiver.load();
+    archiver.on('update', (job) => send('archive:update', job));
+    archiver.on('finished', () => rescan('archivo'));
+
     Menu.setApplicationMenu(null);
     registerProtocol();
     registerIpc();
     createWindow();
+    createTray();
+    applyLoginItem(settings.data.startWithWindows);
     rescan('arranque');
     updater.start();
   });
 }
 
-// --- Ventana ----------------------------------------------------------------------
+// --- Ventana y bandeja --------------------------------------------------------------
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
 }
 
 function loadWindowState() {
@@ -137,7 +187,7 @@ function loadWindowState() {
 }
 
 function saveWindowState() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || win.isFullScreen()) return;
   const b = win.getNormalBounds();
   try {
     fs.writeFileSync(P.window, JSON.stringify({ ...b, maximized: win.isMaximized() }));
@@ -156,7 +206,7 @@ function createWindow() {
     minHeight: 580,
     show: false,
     title: 'MajinGallery',
-    icon: path.join(__dirname, '../build/icon.png'),
+    icon: ICON,
     backgroundColor: BAR,
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: BAR, symbolColor: SYMBOL, height: TITLEBAR_HEIGHT },
@@ -169,7 +219,10 @@ function createWindow() {
     },
   });
   if (saved && saved.maximized) win.maximize();
-  win.once('ready-to-show', () => win.show());
+  // Al arrancar con Windows se abre escondida en la bandeja.
+  win.once('ready-to-show', () => {
+    if (!HIDDEN) win.show();
+  });
 
   const wc = win.webContents;
   wc.setWindowOpenHandler(({ url }) => {
@@ -179,18 +232,119 @@ function createWindow() {
   wc.on('will-navigate', (e, url) => {
     if (!url.startsWith(DEV ? DEV_URL : 'file://')) e.preventDefault();
   });
-  // Al poner el visor a pantalla completa, la barra de controles de Windows debe desaparecer.
-  win.on('enter-full-screen', () => win.setTitleBarOverlay({ height: 0 }));
-  win.on('leave-full-screen', () => win.setTitleBarOverlay({ color: BAR, symbolColor: SYMBOL, height: TITLEBAR_HEIGHT }));
+  // A pantalla completa (visor o modo TV), la barra de controles de Windows debe desaparecer.
+  win.on('enter-full-screen', () => {
+    win.setTitleBarOverlay({ height: 0 });
+    send('win:fullscreen', true);
+  });
+  win.on('leave-full-screen', () => {
+    win.setTitleBarOverlay({ color: BAR, symbolColor: SYMBOL, height: TITLEBAR_HEIGHT });
+    send('win:fullscreen', false);
+  });
 
   const persist = debounce(saveWindowState, 500);
   win.on('resize', persist);
   win.on('move', persist);
-  win.on('close', saveWindowState);
+  win.on('close', (e) => {
+    saveWindowState();
+    // Cerrar la ventana la deja en la bandeja (si está activado); "Salir" en la bandeja la cierra de verdad.
+    if (!quitting && tray && settings.data.closeToTray) {
+      e.preventDefault();
+      if (win.isFullScreen()) win.setFullScreen(false);
+      win.hide();
+      if (!settings.data.trayHintShown) {
+        notify('MajinGallery sigue en la bandeja', 'Te avisará de las capturas nuevas. Para cerrarla del todo: clic derecho en el icono > Salir.');
+        settings.set({ trayHintShown: true });
+      }
+    }
+  });
   win.on('closed', () => (win = null));
 
   if (DEV) win.loadURL(DEV_URL);
   else win.loadFile(path.join(__dirname, '../dist/index.html'));
+}
+
+function createTray() {
+  try {
+    tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 32, height: 32 }));
+  } catch (e) {
+    log.warn(`Sin icono en la bandeja: ${e.message}`);
+    return;
+  }
+  tray.setToolTip('MajinGallery');
+  tray.on('click', showWindow);
+  updateTrayMenu();
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Abrir MajinGallery', click: showWindow },
+      {
+        label: 'Modo TV',
+        click: () => {
+          showWindow();
+          send('tv:toggle', true);
+        },
+      },
+      { label: 'Buscar capturas nuevas', click: () => rescan('bandeja') },
+      { type: 'separator' },
+      {
+        label: 'Iniciar con Windows',
+        type: 'checkbox',
+        checked: !!settings.data.startWithWindows,
+        enabled: app.isPackaged,
+        click: (mi) => setSettings({ startWithWindows: mi.checked }),
+      },
+      { type: 'separator' },
+      {
+        label: 'Salir',
+        click: () => {
+          quitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+}
+
+function applyLoginItem(on) {
+  // En desarrollo no: registraría electron.exe en el arranque de Windows.
+  if (!app.isPackaged) return;
+  app.setLoginItemSettings({ openAtLogin: !!on, path: PORTABLE || process.execPath, args: ['--hidden'] });
+}
+
+function notify(title, body, onClick) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, icon: ICON });
+  n.on('click', () => {
+    showWindow();
+    if (onClick) onClick();
+  });
+  n.show();
+}
+
+/** Avisa de capturas y clips que aparecen mientras la app está en segundo plano. */
+function notifyNew(items) {
+  if (!seenThisSession) {
+    seenThisSession = new Set(items.map((i) => i.id));
+    return;
+  }
+  const fresh = items.filter((i) => !seenThisSession.has(i.id) && i.kind !== 'rec' && !(i.archive && i.archive.state === 'moved'));
+  for (const i of items) seenThisSession.add(i.id);
+  if (!fresh.length || !settings.data.notifyNew) return;
+  if (win && win.isVisible() && win.isFocused()) return;
+  const byGame = new Map();
+  for (const i of fresh) byGame.set(i.appId, [...(byGame.get(i.appId) || []), i]);
+  for (const [appId, list] of byGame) {
+    const g = index.games[appId];
+    const shots = list.filter((i) => i.kind === 'shot').length;
+    const clips = list.length - shots;
+    const parts = [shots && `${shots} ${shots === 1 ? 'captura nueva' : 'capturas nuevas'}`, clips && `${clips} ${clips === 1 ? 'clip nuevo' : 'clips nuevos'}`].filter(Boolean);
+    log.info(`Aviso: ${g ? g.name : appId}: ${parts.join(' y ')}`);
+    notify(g ? g.name : 'MajinGallery', parts.join(' y '), () => send('nav:game', appId));
+  }
 }
 
 // --- Índice -----------------------------------------------------------------------
@@ -215,6 +369,8 @@ function status() {
 
 const sendStatus = () => send('status:changed', status());
 
+const isMoved = (i) => !!(i.archive && i.archive.state === 'moved');
+
 async function buildGames(items) {
   const ids = [...new Set(items.map((i) => i.appId))];
   const installed = ctx.root ? steam.installedGames(ctx.root) : new Map();
@@ -235,7 +391,9 @@ async function buildGames(items) {
       installed: installed.has(id),
       counts: { shot: count('shot'), clip: count('clip'), rec: count('rec') },
       hdr: own.filter((i) => (i.kind === 'shot' ? i.original && i.original.hdr : i.hdr)).length,
-      size: own.reduce((a, i) => a + (i.size || 0), 0),
+      // size: lo que ocupa en este PC; drive: lo que hay en la copia de Drive.
+      size: own.filter((i) => !isMoved(i)).reduce((a, i) => a + (i.size || 0), 0),
+      drive: own.reduce((a, i) => a + (i.archive ? i.archive.bytes || 0 : 0), 0),
       last: Math.max(...own.map((i) => i.date)),
       ...(ctx.root ? await covers.ensure(id, steam.images(ctx.root, id)) : {}),
     };
@@ -277,12 +435,15 @@ async function rescan(reason) {
     ctx.root = await steam.findSteamRoot();
     if (!ctx.root) throw new Error('No se encuentra la carpeta de Steam.');
     ctx.accounts = await steam.listAccounts(ctx.root);
-    const { items, cache } = await scanAll(ctx.accounts, scanCache, log);
-    scanCache = cache;
+    const scanned = await scanAll(ctx.accounts, scanCache, log);
+    scanCache = scanned.cache;
+    // Lo que ya está en Drive se marca, y lo que se movió allí sigue apareciendo.
+    const items = archiver.merge(scanned.items).sort((a, b) => b.date - a.date);
     setIndex({ scannedAt: Date.now(), games: await buildGames(items), items });
     lastError = null;
     send('index:updated', index);
     log.info(`Escaneo (${reason}): ${items.length} elementos en ${Date.now() - t0} ms`);
+    notifyNew(items);
     await writeJsonAtomic(P.index, { version: INDEX_VERSION, index, cache: scanCache });
     await writeJsonAtomic(P.names, names);
     setupWatchers();
@@ -342,7 +503,7 @@ function setupWatchers() {
   }
 }
 
-// --- Miniaturas ---------------------------------------------------------------------
+// --- Miniaturas y fotogramas -----------------------------------------------------------
 
 const thumbJobs = new Map();
 
@@ -360,7 +521,10 @@ async function thumbFor(it) {
   try {
     const [o, s] = await Promise.all([fsp.stat(out), fsp.stat(src)]);
     if (o.mtimeMs >= s.mtimeMs) return out;
-  } catch { /* hay que generarla */ }
+  } catch {
+    // Lo que está en Drive puede no estar descargado: si ya hay miniatura, vale esa.
+    if (isMoved(it) && fs.existsSync(out)) return out;
+  }
   if (thumbJobs.has(it.id)) return thumbJobs.get(it.id);
   const job = (async () => {
     let img = null;
@@ -416,10 +580,68 @@ async function warmThumbs() {
   }
 }
 
+// Vista previa al pasar el ratón por la barra del vídeo: un fotograma por fragmento de 3 s,
+// guardado en caché. Como mucho 2 ffmpeg a la vez y, si el ratón sigue moviéndose, se
+// descartan las peticiones viejas de ese vídeo.
+const previewQueue = [];
+const previewJobs = new Map();
+let previewRunning = 0;
+
+function previewFrame(it, t) {
+  const seg = (it.stream && it.stream.segDur) || 3;
+  const n = Math.max(0, Math.floor(t / seg));
+  const out = path.join(P.frames, it.id, `${n}.jpg`);
+  if (fs.existsSync(out)) return Promise.resolve(out);
+  const key = `${it.id}:${n}`;
+  if (previewJobs.has(key)) return previewJobs.get(key);
+  for (let i = previewQueue.length - 1; i >= 0; i--) {
+    if (previewQueue[i].it.id === it.id) previewQueue.splice(i, 1)[0].resolve(null);
+  }
+  const p = new Promise((resolve) => {
+    previewQueue.push({ it, t: n * seg + 0.01, out, resolve });
+    pumpPreviews();
+  }).finally(() => previewJobs.delete(key));
+  previewJobs.set(key, p);
+  return p;
+}
+
+function pumpPreviews() {
+  while (previewRunning < 2 && previewQueue.length) {
+    const job = previewQueue.pop(); // la más reciente primero
+    previewRunning++;
+    fsp
+      .mkdir(path.dirname(job.out), { recursive: true })
+      .then(() => frameAt(segServer, job.it, job.t, job.out, PREVIEW_WIDTH))
+      .catch(() => null)
+      .then((r) => job.resolve(r))
+      .finally(() => {
+        previewRunning--;
+        pumpPreviews();
+      });
+  }
+}
+
 // --- Protocolo mg:// ------------------------------------------------------------------
 
 const notFound = () => new Response('', { status: 404 });
 const fileResponse = (file) => net.fetch(pathToFileURL(file).toString());
+
+/** Archivo con soporte de Range (el <video> pide trozos al saltar). */
+async function rangeResponse(req, file, type) {
+  const { size } = await fsp.stat(file);
+  const base = { 'content-type': type, 'accept-ranges': 'bytes', 'access-control-allow-origin': '*' };
+  const m = /bytes=(\d*)-(\d*)/.exec(req.headers.get('range') || '');
+  if (!m || (!m[1] && !m[2])) {
+    return new Response(Readable.toWeb(fs.createReadStream(file)), { headers: { ...base, 'content-length': String(size) } });
+  }
+  let start = m[1] ? +m[1] : Math.max(0, size - +m[2]);
+  let end = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
+  if (start >= size) return new Response('', { status: 416, headers: { 'content-range': `bytes */${size}` } });
+  return new Response(Readable.toWeb(fs.createReadStream(file, { start, end })), {
+    status: 206,
+    headers: { ...base, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(end - start + 1) },
+  });
+}
 
 function registerProtocol() {
   protocol.handle('mg', async (req) => {
@@ -454,6 +676,17 @@ function registerProtocol() {
             headers: { 'content-type': 'video/mp4', 'access-control-allow-origin': '*', 'cache-control': 'no-store' },
           });
         }
+        case 'file': {
+          // Vídeos que ya están en Drive como MP4.
+          return it.mp4 && fs.existsSync(it.mp4) ? rangeResponse(req, it.mp4, 'video/mp4') : notFound();
+        }
+        case 'frame': {
+          if (it.kind === 'shot') return notFound();
+          const f = await previewFrame(it, Number(parts[1]) || 0);
+          if (!f) return notFound();
+          const res = await fileResponse(f);
+          return new Response(res.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'max-age=86400' } });
+        }
         default:
           return notFound();
       }
@@ -463,6 +696,92 @@ function registerProtocol() {
       return notFound();
     }
   });
+}
+
+// --- Ajustes ------------------------------------------------------------------------------
+
+function publicSettings(s = settings.data) {
+  return {
+    ...s,
+    driveRoots: detectDriveRoots(),
+    packaged: app.isPackaged,
+    portable: !!PORTABLE,
+    version: app.getVersion(),
+    exportsDir: P.exports,
+    stillsDir: P.stills,
+  };
+}
+
+async function setSettings(patch) {
+  const prev = { ...settings.data };
+  if ('archiveDir' in patch && patch.archiveDir) {
+    const dir = path.normalize(patch.archiveDir);
+    await fsp.mkdir(dir, { recursive: true });
+    patch.archiveDir = dir;
+  }
+  await settings.set(patch);
+  if ('startWithWindows' in patch) {
+    applyLoginItem(patch.startWithWindows);
+    updateTrayMenu();
+  }
+  if ('archiveDir' in patch && patch.archiveDir !== prev.archiveDir) {
+    if (patch.archiveDir) {
+      const added = await archiver.importFrom(patch.archiveDir);
+      if (added) log.info(`Diario de ${patch.archiveDir}: ${added} elementos recuperados`);
+    }
+    rescan('carpeta de Drive');
+  }
+  return publicSettings();
+}
+
+// --- Almacenamiento -----------------------------------------------------------------------
+
+async function storageInfo() {
+  const roots = new Map();
+  const addRoot = (dir, purpose) => {
+    if (!dir) return;
+    const root = path.parse(path.resolve(dir)).root.toUpperCase();
+    if (!roots.has(root)) roots.set(root, { root, purposes: new Set(), probe: dir });
+    roots.get(root).purposes.add(purpose);
+  };
+  for (const a of ctx.accounts) {
+    addRoot(a.dir, 'Capturas de Steam');
+    addRoot(a.uncompressedDir, 'Capturas HDR');
+    for (const r of a.recordingDirs) if (fs.existsSync(r)) addRoot(r, 'Grabaciones y clips');
+  }
+  if (settings.data.archiveDir) addRoot(settings.data.archiveDir, 'Copia en Drive');
+  addRoot(P.exports, 'Exportaciones');
+
+  const drives = [];
+  for (const r of roots.values()) {
+    try {
+      const st = await fsp.statfs(fs.existsSync(r.probe) ? r.probe : r.root);
+      drives.push({ root: r.root, purposes: [...r.purposes], total: st.blocks * st.bsize, free: st.bavail * st.bsize });
+    } catch {
+      drives.push({ root: r.root, purposes: [...r.purposes], total: 0, free: 0, offline: true });
+    }
+  }
+  return {
+    drives,
+    recording: ctx.accounts
+      .filter((a) => a.recordingKeepMin)
+      .map((a) => ({ account: a.name, dirs: a.recordingDirs, keepMin: a.recordingKeepMin })),
+    archiveDir: settings.data.archiveDir,
+    cache: await dirSize(P.frames),
+  };
+}
+
+async function dirSize(dir) {
+  let total = 0;
+  const walk = async (d) => {
+    for (const e of await fsp.readdir(d, { withFileTypes: true }).catch(() => [])) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) await walk(p);
+      else total += (await fsp.stat(p).catch(() => ({ size: 0 }))).size;
+    }
+  };
+  await walk(dir);
+  return total;
 }
 
 // --- IPC ----------------------------------------------------------------------------------
@@ -479,12 +798,21 @@ function handle(channel, fn) {
 }
 
 const filePathOf = (it, which) =>
-  which === 'orig' && it.original ? it.original.file : it.file || (it.original && it.original.file) || it.dir;
+  which === 'orig' && it.original ? it.original.file : it.mp4 || it.file || (it.original && it.original.file) || it.dir;
 
 function itemOrThrow(id) {
   const it = byId.get(id);
   if (!it) throw new Error('Ese elemento ya no está en el índice.');
   return it;
+}
+
+const gameName = (appId) => (index && index.games[appId] ? index.games[appId].name : `App ${appId}`);
+
+/** Elementos para copiar o mover: de un juego, de unos ids o de todo, filtrados por tipo. */
+function archiveSelection({ appId, ids, kinds }) {
+  const want = new Set(kinds && kinds.length ? kinds : ['shot', 'clip', 'rec']);
+  const pick = ids ? new Set(ids) : null;
+  return index.items.filter((i) => want.has(i.kind) && (!appId || i.appId === appId) && (!pick || pick.has(i.id)));
 }
 
 function registerIpc() {
@@ -527,6 +855,27 @@ function registerIpc() {
     e.sender.startDrag({ file, icon });
   });
 
+  // Fotograma del vídeo (lo captura el reproductor tal y como se ve) → PNG + portapapeles.
+  handle('frame:save', async (id, t, bytes) => {
+    const it = itemOrThrow(id);
+    const buf = Buffer.from(bytes);
+    const img = nativeImage.createFromBuffer(buf);
+    if (img.isEmpty()) throw new Error('No se ha podido capturar el fotograma.');
+    await fsp.mkdir(P.stills, { recursive: true });
+    const base = `${safeName(gameName(it.appId))} ${stamp(it.date + Math.round((t || 0) * 1000))}`;
+    let file = path.join(P.stills, `${base}.png`);
+    for (let n = 2; fs.existsSync(file); n++) file = path.join(P.stills, `${base} (${n}).png`);
+    await fsp.writeFile(file, buf);
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([buf], { type: 'image/png' }) })]);
+    return { file };
+  });
+  handle('file:reveal', (file) => {
+    // Solo archivos que ha creado la app (fotogramas y exportaciones).
+    const ok = [P.stills, P.exports].some((d) => path.resolve(file).toLowerCase().startsWith(d.toLowerCase() + path.sep));
+    if (!ok || !fs.existsSync(file)) throw new Error('El archivo ya no existe.');
+    shell.showItemInFolder(file);
+  });
+
   // --- Exportar tramos de vídeo a MP4 ---
   const jobOrThrow = (id) => {
     const j = exporter.get(id);
@@ -536,8 +885,7 @@ function registerIpc() {
   handle('export:start', (id, a, b) => {
     const it = itemOrThrow(id);
     if (it.kind === 'shot') throw new Error('Solo se pueden exportar vídeos.');
-    const game = index.games[it.appId];
-    return exporter.start(it, game ? game.name : `App ${it.appId}`, a, b);
+    return exporter.start(it, gameName(it.appId), a, b);
   });
   handle('export:list', () => exporter.list());
   handle('export:cancel', (id) => exporter.cancel(id));
@@ -559,6 +907,56 @@ function registerIpc() {
     const iconFile = [thumb, it && it.thumb && path.join(P.thumbs, `${it.id}-${THUMB_SIZE}.jpg`)].find((f) => f && fs.existsSync(f));
     const icon = iconFile ? nativeImage.createFromPath(iconFile).resize({ width: 160 }) : nativeImage.createEmpty();
     e.sender.startDrag({ file: j.pub.file, icon });
+  });
+
+  // --- Copia y traslado a Drive ---
+  handle('archive:plan', (sel, mode) => archiver.plan(archiveSelection(sel), mode));
+  handle('archive:start', (sel, mode) => {
+    const items = archiveSelection(sel);
+    const label = sel.appId ? gameName(sel.appId) : 'Toda la biblioteca';
+    return archiver.start(items, { mode, label, gameName });
+  });
+  handle('archive:list', () => archiver.list());
+  handle('archive:cancel', (id) => archiver.cancel(id));
+  handle('archive:dismiss', (id) => archiver.dismiss(id));
+  handle('archive:openFolder', () => {
+    if (!settings.data.archiveDir || !fs.existsSync(settings.data.archiveDir)) throw new Error('La carpeta de Drive no está disponible.');
+    shell.openPath(settings.data.archiveDir);
+  });
+
+  // --- Ajustes ---
+  handle('settings:get', () => publicSettings());
+  handle('settings:set', (patch) => setSettings(patch || {}));
+  handle('settings:chooseArchiveDir', async () => {
+    const roots = detectDriveRoots();
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Carpeta para la copia en Google Drive',
+      defaultPath: settings.data.archiveDir || roots[0] || app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (r.canceled || !r.filePaths[0]) return publicSettings();
+    let dir = r.filePaths[0];
+    // Si eligen la raíz de Drive, se crea dentro una carpeta propia para no mezclarlo con lo demás.
+    if (roots.some((x) => path.normalize(x).toLowerCase() === path.normalize(dir).toLowerCase())) dir = path.join(dir, 'MajinGallery');
+    return setSettings({ archiveDir: dir });
+  });
+
+  // --- Favoritos y álbumes ---
+  handle('lib:get', () => library.data);
+  handle('lib:toggleFavorite', (id) => library.toggleFavorite(id));
+  handle('lib:createAlbum', (name, ids) => library.createAlbum(name, ids || []));
+  handle('lib:renameAlbum', (id, name) => library.renameAlbum(id, name));
+  handle('lib:deleteAlbum', (id) => library.deleteAlbum(id));
+  handle('lib:addToAlbum', (id, ids) => library.addToAlbum(id, ids));
+  handle('lib:removeFromAlbum', (id, ids) => library.removeFromAlbum(id, ids));
+
+  handle('storage:get', () => storageInfo());
+  handle('storage:clearCache', async () => {
+    await fsp.rm(P.frames, { recursive: true, force: true });
+  });
+
+  handle('win:setFullScreen', (on) => {
+    if (win) win.setFullScreen(!!on);
   });
 
   handle('update:get', () => updater.status);

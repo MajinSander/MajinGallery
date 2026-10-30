@@ -1,4 +1,4 @@
-import { Camera, Clapperboard, Video } from 'lucide-react';
+import { Camera, Clapperboard, CloudUpload, Video } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import MediaTile, { isHdr } from '../components/MediaTile';
 import { Segmented } from '../components/ui';
@@ -20,12 +20,14 @@ export default function GamePage({
   tab,
   onTab,
   onOpenItems,
+  onArchive,
 }: {
   game: Game;
   items: Item[];
   tab: Kind;
   onTab: (k: Kind) => void;
   onOpenItems: (items: Item[], start: number) => void;
+  onArchive: () => void;
 }) {
   const [onlyHdr, setOnlyHdr] = useState(false);
   const [heroBroken, setHeroBroken] = useState(false);
@@ -75,10 +77,19 @@ export default function GamePage({
           <div className="min-w-0">
             {logo && <h1 className="truncate text-xl font-bold text-strong">{game.name}</h1>}
             <div className="text-sm text-muted">
-              {bytes(game.size)} · {game.installed ? 'instalado' : 'no instalado'} · appid {game.appId}
+              {bytes(game.size)} en este PC{game.drive ? ` · ${bytes(game.drive)} en Drive` : ''} · {game.installed ? 'instalado' : 'no instalado'} · appid {game.appId}
             </div>
           </div>
           <div className="ml-auto flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onArchive}
+              className="flex items-center gap-1.5 rounded-md bg-btn px-3 py-1.5 text-sm font-medium text-strong hover:bg-btn-hover"
+              title="Copiar o mover este juego a Google Drive"
+            >
+              <CloudUpload className="size-4" />
+              Drive
+            </button>
             {hdrInTab > 0 && (
               <label className="flex cursor-pointer items-center gap-2 text-sm text-muted">
                 <input type="checkbox" checked={onlyHdr} onChange={(e) => setOnlyHdr(e.target.checked)} className="accent-brand" />

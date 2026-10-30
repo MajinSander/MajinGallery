@@ -1,6 +1,7 @@
-import { ChevronLeft, ChevronRight, Copy, FolderOpen, ImageIcon, Info, Maximize, Minimize, Sun, SunDim, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, FolderOpen, FolderPlus, ImageIcon, Info, Maximize, Minimize, Plus, Star, Sun, SunDim, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bytes, dateTime, duration } from '../lib/format';
+import { useLib } from '../lib/hooks';
 import type { Game, Item, Shot, VideoItem } from '../types';
 import { isHdr } from './MediaTile';
 import Player from './Player';
@@ -48,8 +49,89 @@ function InfoPanel({ item, game, accountName }: { item: Item; game?: Game; accou
         </>
       )}
       <Row label="Tamaño">{bytes(item.size)}</Row>
+      {item.archive && (
+        <Row label="Google Drive">
+          {item.archive.state === 'moved' ? 'Solo en Drive (movido el ' : 'Copia hecha el '}
+          {dateTime(item.archive.at)}
+          {item.archive.state === 'moved' ? ')' : ''}
+          {item.archive.offline && ' · la carpeta de Drive no está disponible ahora'}
+        </Row>
+      )}
+      {item.kind !== 'shot' && item.mp4 && <Row label="Archivo en Drive">{item.mp4}</Row>}
       <Row label="Cuenta de Steam">{accountName}</Row>
     </aside>
+  );
+}
+
+/** Menú para añadir el elemento a un álbum (o crear uno nuevo con él). */
+function AlbumMenu({ itemId, onClose, onDone }: { itemId: string; onClose: () => void; onDone: (msg: string) => void }) {
+  const { albums } = useLib();
+  const [name, setName] = useState('');
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  const add = (id: string, albumName: string, inside: boolean) =>
+    (inside ? window.gallery.library.removeFromAlbum(id, [itemId]) : window.gallery.library.addToAlbum(id, [itemId]))
+      .then(() => onDone(inside ? `Quitado de «${albumName}»` : `Añadido a «${albumName}»`))
+      .catch((e: Error) => onDone(e.message));
+  const create = () => {
+    if (!name.trim()) return;
+    window.gallery.library
+      .createAlbum(name, [itemId])
+      .then((a) => onDone(`Añadido al álbum nuevo «${a.name}»`))
+      .catch((e: Error) => onDone(e.message));
+  };
+  return (
+    <div className="absolute right-0 top-11 z-10 w-72 rounded-lg bg-float p-2 text-sm shadow-2xl ring-1 ring-black/50" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="px-2 pb-1.5 pt-1 text-xs font-semibold uppercase tracking-wide text-muted">Álbumes</div>
+      <div className="scroll-thin max-h-64 overflow-y-auto">
+        {albums.map((a) => {
+          const inside = a.items.includes(itemId);
+          return (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => add(a.id, a.name, inside)}
+              className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-normal hover:bg-hover"
+            >
+              <span className={`grid size-4 place-items-center rounded-sm ring-1 ${inside ? 'bg-brand ring-brand' : 'ring-faint'}`}>
+                {inside && <span className="text-[10px] leading-none text-white">✓</span>}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{a.name}</span>
+              <span className="text-xs text-faint">{a.items.length}</span>
+            </button>
+          );
+        })}
+        {!albums.length && <div className="px-2 py-1 text-xs text-faint">Todavía no tienes álbumes.</div>}
+      </div>
+      <form
+        className="mt-1 flex gap-1 border-t border-line pt-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          create();
+        }}
+      >
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.stopPropagation()}
+          placeholder="Álbum nuevo…"
+          className="min-w-0 flex-1 rounded bg-input px-2 py-1.5 text-normal outline-none placeholder:text-faint"
+        />
+        <button type="submit" disabled={!name.trim()} className="grid size-8 place-items-center rounded bg-brand text-white disabled:opacity-40" title="Crear álbum">
+          <Plus className="size-4" />
+        </button>
+      </form>
+    </div>
   );
 }
 
@@ -108,6 +190,8 @@ export default function Viewer({
   const [info, setInfo] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [albumMenu, setAlbumMenu] = useState(false);
+  const { fav } = useLib();
   const item = items[Math.min(i, items.length - 1)];
   const game = item ? games[item.appId] : undefined;
 
@@ -136,12 +220,13 @@ export default function Viewer({
       else if (e.key.toLowerCase() === 'f') toggleFullscreen();
       else if (e.key.toLowerCase() === 'i') setInfo((v) => !v);
       else if (e.key.toLowerCase() === 'h') setUseOriginal((v) => !v);
+      else if (e.key.toLowerCase() === 's' && item) toggleFav(item.id);
       else return;
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [go, onClose, toggleFullscreen, item?.kind]);
+  }, [go, onClose, toggleFullscreen, item?.kind, item?.id]);
 
   // Precarga de las capturas vecinas para pasar de una a otra sin esperas.
   useEffect(() => {
@@ -150,6 +235,13 @@ export default function Viewer({
       if (n && n.kind === 'shot') new Image().src = `mg://full/${n.id}`;
     }
   }, [i, items]);
+
+  function toggleFav(id: string) {
+    window.gallery.library
+      .toggleFavorite(id)
+      .then((on) => flash(on ? 'Añadido a favoritos' : 'Quitado de favoritos'))
+      .catch(() => {});
+  }
 
   const flash = (msg: string) => {
     setToast(msg);
@@ -202,6 +294,24 @@ export default function Viewer({
               {useOriginal ? <Sun className="size-5 text-hdr" /> : <SunDim className="size-5" />}
             </IconButton>
           )}
+          <IconButton title={fav.has(item.id) ? 'Quitar de favoritos (S)' : 'Añadir a favoritos (S)'} onClick={() => toggleFav(item.id)} active={fav.has(item.id)}>
+            <Star className={`size-5 ${fav.has(item.id) ? 'text-hdr' : ''}`} fill={fav.has(item.id) ? 'currentColor' : 'none'} />
+          </IconButton>
+          <div className="relative">
+            <IconButton title="Añadir a un álbum" onClick={() => setAlbumMenu((v) => !v)} active={albumMenu}>
+              <FolderPlus className="size-5" />
+            </IconButton>
+            {albumMenu && (
+              <AlbumMenu
+                itemId={item.id}
+                onClose={() => setAlbumMenu(false)}
+                onDone={(msg) => {
+                  setAlbumMenu(false);
+                  flash(msg);
+                }}
+              />
+            )}
+          </div>
           {shot?.file && (
             <IconButton title="Copiar imagen" onClick={() => act(window.gallery.item.copyImage(item.id), 'Imagen copiada')}>
               <ImageIcon className="size-5" />

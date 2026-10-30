@@ -43,6 +43,8 @@ async function regValue(key, name) {
 }
 
 async function findSteamRoot() {
+  // Para pruebas: un Steam de pega con la misma estructura de carpetas.
+  if (process.env.MG_STEAM_ROOT) return process.env.MG_STEAM_ROOT;
   const candidates = [];
   const hkcu = await regValue('HKCU\\Software\\Valve\\Steam', 'SteamPath');
   if (hkcu) candidates.push(path.normalize(hkcu));
@@ -64,6 +66,12 @@ const uniquePaths = (list) => {
   for (const p of list) if (p) seen.set(path.normalize(p).toLowerCase(), path.normalize(p));
   return [...seen.values()];
 };
+
+function parseKeep(v) {
+  const m = /^(\d+(?:\.\d+)?)\s*(min|h)?/i.exec(String(v || ''));
+  if (!m) return null;
+  return Math.round(+m[1] * (m[2] && m[2].toLowerCase() === 'h' ? 60 : 1));
+}
 
 /** Cuentas de Steam de este PC con sus carpetas de capturas y grabación. */
 async function listAccounts(root) {
@@ -92,6 +100,8 @@ async function listAccounts(root) {
       // Steam graba en BackgroundRecordPath; si no está configurado, en userdata\<id>\gamerecordings.
       recordingDirs: uniquePaths([setting('BackgroundRecordPath'), path.join(dir, 'gamerecordings')]),
       uncompressedDir: setting('InGameOverlayScreenshotSaveUncompressedPath') || null,
+      // Límite del búfer de grabación en segundo plano ("850min", "2h"…); Steam borra lo más antiguo.
+      recordingKeepMin: parseKeep(setting('BackgroundMaxKeep')),
     };
   });
 }

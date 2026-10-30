@@ -9,7 +9,18 @@ async function call(channel, ...args) {
   return r.data;
 }
 
-const EVENTS = new Set(['index:updated', 'status:changed', 'export:update', 'update:status']);
+const EVENTS = new Set([
+  'index:updated',
+  'status:changed',
+  'export:update',
+  'archive:update',
+  'update:status',
+  'settings:updated',
+  'library:updated',
+  'nav:game',
+  'tv:toggle',
+  'win:fullscreen',
+]);
 
 contextBridge.exposeInMainWorld('gallery', {
   index: {
@@ -22,6 +33,8 @@ contextBridge.exposeInMainWorld('gallery', {
     copyImage: (id) => call('item:copyImage', id),
     copyPath: (id, which) => call('item:copyPath', id, which),
     startDrag: (id, which) => ipcRenderer.send('item:startDrag', id, which),
+    saveFrame: (id, t, bytes) => call('frame:save', id, t, bytes),
+    revealFile: (file) => call('file:reveal', file),
   },
   exports: {
     start: (id, from, to) => call('export:start', id, from, to),
@@ -31,6 +44,35 @@ contextBridge.exposeInMainWorld('gallery', {
     reveal: (id) => call('export:reveal', id),
     openFolder: () => call('export:openFolder'),
     startDrag: (id) => ipcRenderer.send('export:startDrag', id),
+  },
+  archive: {
+    plan: (sel, mode) => call('archive:plan', sel, mode),
+    start: (sel, mode) => call('archive:start', sel, mode),
+    list: () => call('archive:list'),
+    cancel: (id) => call('archive:cancel', id),
+    dismiss: (id) => call('archive:dismiss', id),
+    openFolder: () => call('archive:openFolder'),
+  },
+  settings: {
+    get: () => call('settings:get'),
+    set: (patch) => call('settings:set', patch),
+    chooseArchiveDir: () => call('settings:chooseArchiveDir'),
+  },
+  library: {
+    get: () => call('lib:get'),
+    toggleFavorite: (id) => call('lib:toggleFavorite', id),
+    createAlbum: (name, ids) => call('lib:createAlbum', name, ids),
+    renameAlbum: (id, name) => call('lib:renameAlbum', id, name),
+    deleteAlbum: (id) => call('lib:deleteAlbum', id),
+    addToAlbum: (id, ids) => call('lib:addToAlbum', id, ids),
+    removeFromAlbum: (id, ids) => call('lib:removeFromAlbum', id, ids),
+  },
+  storage: {
+    get: () => call('storage:get'),
+    clearCache: () => call('storage:clearCache'),
+  },
+  win: {
+    setFullScreen: (on) => call('win:setFullScreen', on),
   },
   updates: {
     get: () => call('update:get'),

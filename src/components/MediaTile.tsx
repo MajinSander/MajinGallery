@@ -1,6 +1,7 @@
-import { Clapperboard, Video } from 'lucide-react';
+import { Clapperboard, Cloud, CloudCheck, Star, Video } from 'lucide-react';
 import { useState } from 'react';
 import { duration, time } from '../lib/format';
+import { useLib } from '../lib/hooks';
 import type { Game, Item } from '../types';
 import { HdrBadge, LiveBadge } from './ui';
 
@@ -9,6 +10,7 @@ export const isHdr = (it: Item) => (it.kind === 'shot' ? !!it.original?.hdr : it
 export default function MediaTile({ item, game, onOpen, showGame = false }: { item: Item; game?: Game; onOpen: () => void; showGame?: boolean }) {
   // Si no se puede sacar miniatura (p. ej. Steam ya borró ese trozo), se usa el arte del juego.
   const [failed, setFailed] = useState(false);
+  const { fav } = useLib();
   const fallback = game?.hero || game?.header || null;
   const src = failed ? fallback : `mg://thumb/${item.id}`;
 
@@ -40,6 +42,14 @@ export default function MediaTile({ item, game, onOpen, showGame = false }: { it
         {isHdr(item) && <HdrBadge />}
         {item.kind !== 'shot' && item.live && <LiveBadge />}
       </div>
+      <div className="absolute right-1.5 top-1.5 flex gap-1">
+        {item.archive && <ArchiveBadge state={item.archive.state} />}
+        {fav.has(item.id) && (
+          <span className="grid size-5 place-items-center rounded bg-black/70" title="Favorito">
+            <Star className="size-3.5 text-hdr" fill="currentColor" />
+          </span>
+        )}
+      </div>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end gap-2 bg-gradient-to-t from-black/80 to-transparent px-2 pb-1.5 pt-6 text-xs text-white/90 opacity-0 transition-opacity group-hover:opacity-100">
         <span className="truncate">{showGame && game ? game.name : time(item.date)}</span>
       </div>
@@ -50,5 +60,17 @@ export default function MediaTile({ item, game, onOpen, showGame = false }: { it
         </span>
       )}
     </button>
+  );
+}
+
+export function ArchiveBadge({ state }: { state: 'copied' | 'moved' }) {
+  return state === 'moved' ? (
+    <span className="grid size-5 place-items-center rounded bg-black/70" title="Solo en Google Drive (movido para liberar espacio)">
+      <Cloud className="size-3.5 text-sky-300" />
+    </span>
+  ) : (
+    <span className="grid size-5 place-items-center rounded bg-black/70" title="Con copia en Google Drive">
+      <CloudCheck className="size-3.5 text-ok" />
+    </span>
   );
 }

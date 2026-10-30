@@ -172,4 +172,75 @@ function timelineEntries(json) {
     .filter((e) => Number.isFinite(e.ms));
 }
 
-module.exports = { imageInfo, parseMpd, readTimescale, readHevcConfig, readTfdt, parseClipPb, timelineEntries };
+/** Recorre las cajas ISO-BMFF de buf[start, end) llamando a visit(type, bodyStart, boxEnd, boxStart). */
+function walkBoxes(buf, start, end, visit) {
+  let i = start;
+  while (i + 8 <= end) {
+    let size = buf.readUInt32BE(i);
+    let hdr = 8;
+    if (size === 1) {
+      if (i + 16 > end) break;
+      size = Number(buf.readBigUInt64BE(i + 8));
+      hdr = 16;
+    } else if (size === 0) {
+      size = end - i;
+    }
+    if (size < hdr || i + size > end) break;
+    visit(buf.toString('latin1', i + 4, i + 8), i + hdr, i + size, i);
+    i += size;
+  }
+}
+
+/** Muestras (fotogramas de vídeo o tramas de audio) de un fragmento: suma de sample_count de sus trun. */
+function countSamples(buf) {
+  let total = 0;
+  const visit = (type, body, end, box) => {
+    if (type === 'moof' || type === 'traf') walkBoxes(buf, body, end, visit);
+    else if (type === 'trun') total += buf.readUInt32BE(box + 12);
+  };
+  walkBoxes(buf, 0, buf.length, visit);
+  return total;
+}
+
+/** Muestras por pista de un MP4 normal (stsz de cada trak): { vide: n, soun: n }. */
+async function mp4Samples(file) {
+  const fsp = require('fs').promises;
+  const fh = await fsp.open(file, 'r');
+  try {
+    const { size } = await fh.stat();
+    let pos = 0;
+    while (pos + 8 <= size) {
+      const head = Buffer.alloc(16);
+      await fh.read(head, 0, 16, pos);
+      let boxSize = head.readUInt32BE(0);
+      const type = head.toString('latin1', 4, 8);
+      if (boxSize === 1) boxSize = Number(head.readBigUInt64BE(8));
+      else if (boxSize === 0) boxSize = size - pos;
+      if (boxSize < 8) break;
+      if (type === 'moov') {
+        const moov = Buffer.alloc(boxSize);
+        await fh.read(moov, 0, boxSize, pos);
+        const out = {};
+        walkBoxes(moov, 8, moov.length, (t, body, end) => {
+          if (t !== 'trak') return;
+          let handler = null;
+          let count = null;
+          const visit = (tt, b, e, box) => {
+            if (tt === 'mdia' || tt === 'minf' || tt === 'stbl') walkBoxes(moov, b, e, visit);
+            else if (tt === 'hdlr') handler = moov.toString('latin1', b + 8, b + 12);
+            else if (tt === 'stsz' || tt === 'stz2') count = moov.readUInt32BE(box + 16);
+          };
+          walkBoxes(moov, body, end, visit);
+          if (handler && count !== null) out[handler] = (out[handler] || 0) + count;
+        });
+        return out;
+      }
+      pos += boxSize;
+    }
+    return {};
+  } finally {
+    await fh.close();
+  }
+}
+
+module.exports = { imageInfo, parseMpd, readTimescale, readHevcConfig, readTfdt, parseClipPb, timelineEntries, countSamples, mp4Samples };

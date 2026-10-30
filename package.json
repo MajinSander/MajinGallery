@@ -1,7 +1,7 @@
 {
   "name": "majingallery",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Galería de capturas y clips de Steam: por juego, en HDR, sin Steam abierto, con exportación sin pérdida.",
   "author": "Majin",
   "main": "electron/main.js",

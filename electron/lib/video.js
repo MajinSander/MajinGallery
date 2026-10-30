@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const { readFileRetry } = require('./util');
+const media = require('./media');
 
 function ffmpegPath() {
   // Empaquetada, la ruta apunta dentro de app.asar y el ejecutable está en app.asar.unpacked.
@@ -43,7 +44,8 @@ class SegmentServer {
   async open(videoDir, stream, s, from, to, onChunk = () => {}) {
     const port = await this.ready;
     const token = crypto.randomBytes(16).toString('hex');
-    this.routes.set(token, { videoDir, stream, s, from, to, onChunk, missing: 0 });
+    // samples: muestras servidas, para verificar después que el MP4 tiene exactamente las mismas.
+    this.routes.set(token, { videoDir, stream, s, from, to, onChunk, missing: 0, samples: 0 });
     return { url: `http://127.0.0.1:${port}/${token}`, route: this.routes.get(token), close: () => this.routes.delete(token) };
   }
 
@@ -68,7 +70,10 @@ class SegmentServer {
           if (e.code !== 'ENOENT') throw e;
           r.missing++;
         }
-        if (buf) await write(buf);
+        if (buf) {
+          r.samples += media.countSamples(buf);
+          await write(buf);
+        }
         r.onChunk(r.missing);
       }
       res.end();
@@ -79,11 +84,14 @@ class SegmentServer {
   }
 }
 
-function runFfmpeg(args, { signal } = {}) {
+function runFfmpeg(args, { signal, onStderr } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], { windowsHide: true });
     let err = '';
-    p.stderr.on('data', (d) => (err = (err + d).slice(-4000)));
+    p.stderr.on('data', (d) => {
+      err = (err + d).slice(-4000);
+      if (onStderr) onStderr(String(d));
+    });
     const onAbort = () => p.kill();
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
     p.on('error', reject);
@@ -111,7 +119,31 @@ function framePick(item) {
   return dur * (0.15 + r * 0.7);
 }
 
+/** Fotograma del instante t (s) de un MP4 normal (vídeos que ya están en Drive). */
+async function frameFromMp4(item, t, out, width) {
+  const vf = `${item.hdr ? TONEMAP : ''}scale=${width}:-2`;
+  await runFfmpeg(['-ss', String(Math.max(0, t)), '-i', item.mp4, '-frames:v', '1', '-vf', vf, '-q:v', '3', '-y', out]);
+  return out;
+}
+
+/** Primer fotograma del fragmento que contiene el instante t (s). Para la vista previa de la barra. */
+async function frameAt(server, item, t, out, width) {
+  if (item.mp4) return frameFromMp4(item, t, out, width);
+  const s = item.stream;
+  const { from } = segmentRange(s, t, t);
+  if (!fs.existsSync(path.join(item.videoDir, chunkName(s, 0, from)))) return null;
+  const src = await server.open(item.videoDir, s, 0, from, from);
+  try {
+    const vf = `${item.hdr ? TONEMAP : ''}scale=${width}:-2`;
+    await runFfmpeg(['-seekable', '0', '-i', src.url, '-frames:v', '1', '-vf', vf, '-q:v', '4', '-y', out]);
+    return out;
+  } finally {
+    src.close();
+  }
+}
+
 async function extractFrame(server, item, out, width) {
+  if (item.mp4) return frameFromMp4(item, framePick(item), out, width);
   const s = item.stream;
   // Si el fragmento elegido ya no existe, se prueba en otros puntos de la grabación.
   const tries = [framePick(item), (s.end - s.start) * 0.5, (s.end - s.start) * 0.9];
@@ -173,6 +205,7 @@ class Exporter extends EventEmitter {
   }
 
   async start(item, gameName, a, b) {
+    if (item.mp4) return this.startFromMp4(item, gameName, a, b);
     const s = item.stream;
     const range = segmentRange(s, a, b);
     const streams = s.acodec ? [0, 1] : [0];
@@ -264,6 +297,38 @@ class Exporter extends EventEmitter {
     return { ...job.pub };
   }
 
+  /** Tramo de un vídeo que ya está en Drive como MP4: corte por fotograma clave, sin recodificar. */
+  async startFromMp4(item, gameName, a, b) {
+    const [from, to] = a <= b ? [a, b] : [b, a];
+    const total = (await fsp.stat(item.mp4)).size;
+    const dur = Math.max(1, item.duration || to);
+    const bytes = Math.round((total * (to - from)) / dur);
+    const file = await this.uniqueFile(`${safeName(gameName)} ${stamp(item.date + from * 1000)}`);
+    const part = `${file}.part`;
+    const id = crypto.randomBytes(6).toString('hex');
+    const ctrl = new AbortController();
+    const job = {
+      ctrl,
+      pub: { id, itemId: item.id, name: path.basename(file), file, state: 'running', progress: 0, size: bytes, duration: to - from, missing: 0, error: null },
+    };
+    this.jobs.set(id, job);
+    this.emit('update', { ...job.pub });
+    (async () => {
+      try {
+        await runFfmpeg(
+          ['-ss', String(from), '-to', String(to), '-i', item.mp4, '-map', '0', '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', '-f', 'mp4', '-y', part],
+          { signal: ctrl.signal },
+        );
+        await fsp.rename(part, file);
+        this.update(job, { state: 'done', progress: 1, size: (await fsp.stat(file)).size });
+      } catch (e) {
+        await fsp.rm(part, { force: true }).catch(() => {});
+        this.update(job, e.canceled ? { state: 'canceled' } : { state: 'error', error: e.message });
+      }
+    })();
+    return { ...job.pub };
+  }
+
   cancel(id) {
     const job = this.jobs.get(id);
     if (job && job.pub.state === 'running') job.ctrl.abort();
@@ -275,4 +340,4 @@ class Exporter extends EventEmitter {
   }
 }
 
-module.exports = { SegmentServer, Exporter, extractFrame, segmentRange, ffmpegPath };
+module.exports = { SegmentServer, Exporter, extractFrame, frameAt, segmentRange, chunkName, runFfmpeg, safeName, stamp, ffmpegPath };

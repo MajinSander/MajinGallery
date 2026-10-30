@@ -32,6 +32,14 @@ export interface Marker {
   type: string;
 }
 
+/** En la copia de Drive: "copied" = también en Steam; "moved" = solo en Drive. */
+export interface ArchiveInfo {
+  state: 'copied' | 'moved';
+  at: number;
+  bytes: number;
+  offline?: boolean;
+}
+
 interface BaseItem {
   id: string;
   kind: Kind;
@@ -39,6 +47,7 @@ interface BaseItem {
   account: string;
   date: number;
   size: number;
+  archive?: ArchiveInfo;
 }
 
 export interface Shot extends BaseItem {
@@ -54,7 +63,9 @@ export interface VideoItem extends BaseItem {
   kind: 'clip' | 'rec';
   title?: string;
   dir: string;
-  videoDir: string;
+  videoDir: string | null;
+  /** Solo si se movió a Drive: el MP4 que sustituye a los fragmentos de Steam. */
+  mp4?: string | null;
   thumb?: string;
   duration: number;
   hdr: boolean;
@@ -72,7 +83,10 @@ export interface Game {
   installed: boolean;
   counts: Record<Kind, number>;
   hdr: number;
+  /** Bytes en este PC. */
   size: number;
+  /** Bytes en la copia de Drive. */
+  drive: number;
   last: number;
   cover?: string | null;
   hero?: string | null;
@@ -97,6 +111,62 @@ export interface ExportJob {
   duration: number;
   missing: number;
   error: string | null;
+}
+
+export type ArchiveMode = 'copy' | 'move';
+
+export interface ArchiveSelection {
+  appId?: string;
+  ids?: string[];
+  kinds?: Kind[];
+}
+
+export interface ArchiveJob {
+  id: string;
+  mode: ArchiveMode;
+  label: string;
+  state: 'running' | 'done' | 'error' | 'canceled';
+  total: number;
+  done: number;
+  bytesTotal: number;
+  bytesDone: number;
+  freed: number;
+  current: string | null;
+  errors: { name: string; error: string }[];
+}
+
+export interface Settings {
+  archiveDir: string | null;
+  archiveKinds: Record<Kind, boolean>;
+  closeToTray: boolean;
+  startWithWindows: boolean;
+  notifyNew: boolean;
+  driveRoots: string[];
+  packaged: boolean;
+  portable: boolean;
+  version: string;
+  exportsDir: string;
+  stillsDir: string;
+}
+
+export interface Album {
+  id: string;
+  name: string;
+  items: string[];
+  created: number;
+  updated: number;
+}
+
+export interface LibraryData {
+  favorites: string[];
+  albums: Album[];
+}
+
+export interface StorageInfo {
+  drives: { root: string; purposes: string[]; total: number; free: number; offline?: boolean }[];
+  recording: { account: string; dirs: string[]; keepMin: number }[];
+  archiveDir: string | null;
+  cache: number;
 }
 
 export interface UpdateStatus {
@@ -132,6 +202,8 @@ declare global {
         copyImage(id: string): Promise<void>;
         copyPath(id: string, which?: 'orig'): Promise<void>;
         startDrag(id: string, which?: 'orig'): void;
+        saveFrame(id: string, t: number, bytes: ArrayBuffer): Promise<{ file: string }>;
+        revealFile(file: string): Promise<void>;
       };
       exports: {
         start(id: string, from: number, to: number): Promise<ExportJob>;
@@ -141,6 +213,35 @@ declare global {
         reveal(id: string): Promise<void>;
         openFolder(): Promise<void>;
         startDrag(id: string): void;
+      };
+      archive: {
+        plan(sel: ArchiveSelection, mode: ArchiveMode): Promise<{ count: number; bytes: number; done: number }>;
+        start(sel: ArchiveSelection, mode: ArchiveMode): Promise<ArchiveJob>;
+        list(): Promise<ArchiveJob[]>;
+        cancel(id: string): Promise<void>;
+        dismiss(id: string): Promise<void>;
+        openFolder(): Promise<void>;
+      };
+      settings: {
+        get(): Promise<Settings>;
+        set(patch: Partial<Settings>): Promise<Settings>;
+        chooseArchiveDir(): Promise<Settings>;
+      };
+      library: {
+        get(): Promise<LibraryData>;
+        toggleFavorite(id: string): Promise<boolean>;
+        createAlbum(name: string, ids?: string[]): Promise<Album>;
+        renameAlbum(id: string, name: string): Promise<void>;
+        deleteAlbum(id: string): Promise<void>;
+        addToAlbum(id: string, ids: string[]): Promise<void>;
+        removeFromAlbum(id: string, ids: string[]): Promise<void>;
+      };
+      storage: {
+        get(): Promise<StorageInfo>;
+        clearCache(): Promise<void>;
+      };
+      win: {
+        setFullScreen(on: boolean): Promise<void>;
       };
       updates: {
         get(): Promise<UpdateStatus>;
@@ -155,7 +256,13 @@ declare global {
       on(channel: 'index:updated', cb: (index: GalleryIndex) => void): () => void;
       on(channel: 'status:changed', cb: (status: Status) => void): () => void;
       on(channel: 'export:update', cb: (job: ExportJob) => void): () => void;
+      on(channel: 'archive:update', cb: (job: ArchiveJob) => void): () => void;
       on(channel: 'update:status', cb: (st: UpdateStatus) => void): () => void;
+      on(channel: 'settings:updated', cb: (s: Settings) => void): () => void;
+      on(channel: 'library:updated', cb: (l: LibraryData) => void): () => void;
+      on(channel: 'nav:game', cb: (appId: string) => void): () => void;
+      on(channel: 'tv:toggle', cb: (on: boolean) => void): () => void;
+      on(channel: 'win:fullscreen', cb: (on: boolean) => void): () => void;
     };
   }
 }

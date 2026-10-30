@@ -78,7 +78,8 @@ export default function Home({
     const t = { shot: 0, clip: 0, rec: 0, size: 0 };
     for (const it of index.items) {
       t[it.kind]++;
-      t.size += it.size;
+      // Lo que se movió a Drive ya no ocupa sitio en el PC.
+      if (!(it.archive && it.archive.state === 'moved')) t.size += it.size;
     }
     return t;
   }, [index.items]);
