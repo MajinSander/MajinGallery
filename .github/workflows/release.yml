@@ -1,0 +1,50 @@
+# Publishing a release on GitHub (tag like v1.0.0) builds MajinGallery and attaches the
+# installer, the portable exe and latest.yml (what the installed app reads to update itself).
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build (for example v1.0.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Take the version from the tag
+        shell: pwsh
+        run: npm version ($env:TAG -replace '^v', '') --no-git-tag-version --allow-same-version
+
+      - name: Build the installer and the portable exe
+        shell: pwsh
+        run: |
+          npm run lint
+          npm run build
+          npx electron-builder --win --publish never
+
+      - name: Attach them to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$env:TAG" release/MajinGallery-*.exe release/MajinGallery-*.exe.blockmap release/latest.yml --clobber
