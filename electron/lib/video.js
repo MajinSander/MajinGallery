@@ -134,11 +134,84 @@ function videoEncoder() {
   return encoderProbe;
 }
 
-/** Captura HDR (AVIF/PNG en PQ) → JPG SDR con tone-mapping (más contraste y color que la JPG de Steam). */
-async function hdrToSdr(src, out) {
-  const vf = 'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=pc,format=yuvj444p';
-  await runFfmpeg(['-i', src, '-frames:v', '1', '-vf', vf, '-q:v', '2', '-y', out]);
-  return out;
+// --- Capturas HDR → SDR ------------------------------------------------------------
+//
+// Blanco de referencia de BT.2408: 203 nits del HDR = blanco del SDR. Así los tonos
+// medios quedan igual que en un juego en SDR y solo se comprimen las luces altas.
+const REF_WHITE = 203;
+const TRC_IN = { PQ: 'smpte2084', HLG: 'arib-std-b67' };
+const PRIM_IN = { 'BT.2020': 'bt2020', 'BT.709': 'bt709', 'Display P3': 'smpte432' };
+
+/** Parámetros de entrada de zscale según lo leído de la cabecera (por si ffmpeg no los ve). */
+function zscaleIn(info = {}) {
+  const t = TRC_IN[info.transfer];
+  const p = PRIM_IN[info.primaries];
+  return `${t ? `tin=${t}:` : ''}${p ? `pin=${p}:` : ''}`;
+}
+
+/** Linealiza a BT.709 en coma flotante, con 1.0 = blanco de referencia. */
+const linear709 = (info) => `zscale=${zscaleIn(info)}t=linear:npl=${REF_WHITE}:p=bt709,format=gbrpf32le`;
+
+/**
+ * Pico real de brillo de la imagen, en nits: percentil 99,9 del máximo RGB sobre una
+ * copia reducida (los brillos de unos pocos píxeles no cuentan). Con monitores de
+ * 1000 nits o más, el pico de cada captura varía mucho y suponer uno fijo recorta
+ * las luces (lo que pasaba antes por encima de ~1000 nits) o las deja apagadas.
+ */
+function measurePeak(src, info) {
+  return new Promise((resolve, reject) => {
+    const W = 640;
+    const vf = `${linear709(info)},zscale=w=${W}:h=-2,format=gbrpf32le`;
+    const p = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', src, '-frames:v', '1', '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'gbrpf32le', 'pipe:1'], { windowsHide: true });
+    const chunks = [];
+    let err = '';
+    p.stdout.on('data', (d) => chunks.push(d));
+    p.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
+    p.on('error', reject);
+    p.on('close', (code) => {
+      const buf = Buffer.concat(chunks);
+      if (code !== 0 || buf.length < 12) return reject(new Error(err.trim() || `ffmpeg terminó con código ${code}`));
+      const f = new Float32Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 4));
+      const n = Math.floor(f.length / 3); // tres planos: G, B, R
+      const max = new Float32Array(n);
+      for (let i = 0; i < n; i++) max[i] = Math.max(f[i], f[n + i], f[2 * n + i]);
+      max.sort();
+      const v = max[Math.min(n - 1, Math.floor(n * 0.999))];
+      resolve(Number.isFinite(v) ? v * REF_WHITE : 0);
+    });
+  });
+}
+
+/** Pico con el que adaptar: el medido; si falla, el de los metadatos; si no hay, 1000 nits. */
+async function hdrPeak(src, info = {}) {
+  let peak = 0;
+  try {
+    peak = await measurePeak(src, info);
+  } catch { /* ffmpeg no ha podido: tiramos de metadatos */ }
+  if (!peak) peak = info.maxCll || info.masteringMax || 1000;
+  // Por debajo de ~1,2× el blanco no hay luces que comprimir; por encima de 10000, PQ no llega.
+  return Math.min(10000, Math.max(REF_WHITE * 1.2, peak));
+}
+
+/**
+ * Captura HDR (AVIF/PNG en PQ o HLG) → JPG SDR fiel al original.
+ *
+ * - Tonos medios intactos: 203 nits (blanco de referencia) = blanco del SDR.
+ * - Luces altas comprimidas con Möbius hasta el pico real de esa captura: no se recortan
+ *   ni se aplanan como con Hable.
+ * - Sin desaturar: el color de neones, fuego, cielos… se mantiene (escala por máximo RGB,
+ *   así no cambia el tono).
+ * - Salida en sRGB (lo que suponen los visores para un JPG), 4:4:4 y calidad alta.
+ */
+async function hdrToSdr(src, out, info = {}, { width } = {}) {
+  const peak = await hdrPeak(src, info);
+  const scale = width ? `,zscale=w=${width}:h=-2:f=spline36` : '';
+  const vf =
+    `${linear709(info)}${scale},format=gbrpf32le,` +
+    `tonemap=mobius:peak=${(peak / REF_WHITE).toFixed(3)}:desat=0,` +
+    'zscale=t=iec61966-2-1:m=bt709:r=pc,format=yuvj444p';
+  await runFfmpeg(['-i', src, '-frames:v', '1', '-vf', vf, '-q:v', width ? '3' : '1', '-y', out]);
+  return { file: out, peak: Math.round(peak) };
 }
 
 /** Número de 0 a 1 estable para cada id: la "portada al azar" no cambia en cada arranque. */
@@ -439,4 +512,4 @@ class Exporter extends EventEmitter {
   }
 }
 
-module.exports = { SegmentServer, Exporter, extractFrame, frameAt, hdrToSdr, videoEncoder, segmentRange, chunkName, runFfmpeg, safeName, stamp, ffmpegPath };
+module.exports = { SegmentServer, Exporter, extractFrame, frameAt, hdrToSdr, hdrPeak, videoEncoder, segmentRange, chunkName, runFfmpeg, safeName, stamp, ffmpegPath };

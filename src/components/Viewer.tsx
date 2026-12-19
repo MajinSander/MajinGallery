@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Columns2, Copy, FolderOpen, FolderPlus, ImageDown, ImageIcon, Info, Maximize, Minimize, Plus, Star, Sun, SunDim, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Columns2, Copy, FolderOpen, FolderPlus, ImageDown, ImageIcon, Info, Maximize, Minimize, Plus, Star, Sun, SunDim, SunMedium, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bytes, dateTime, duration } from '../lib/format';
 import { useLib } from '../lib/hooks';
@@ -59,6 +59,16 @@ function OwnMarks({ itemId }: { itemId: string }) {
   );
 }
 
+/** MaxCLL / MaxFALL / masterización, lo que traiga la captura. */
+function hdrLight(o: NonNullable<Shot['original']>) {
+  const parts = [
+    o.maxCll && `pico ${o.maxCll} nits`,
+    o.maxFall && `media ${o.maxFall} nits`,
+    o.masteringMax && `masterizado a ${o.masteringMax} nits`,
+  ].filter(Boolean);
+  return parts.join(' · ');
+}
+
 function InfoPanel({ item, game, accountName }: { item: Item; game?: Game; accountName: string }) {
   return (
     <aside className="scroll-thin w-80 shrink-0 space-y-4 overflow-y-auto bg-side p-4">
@@ -73,9 +83,11 @@ function InfoPanel({ item, game, accountName }: { item: Item; game?: Game; accou
           {item.original && (
             <Row label="Original">
               {item.original.format}
+              {item.original.bitDepth ? ` · ${item.original.bitDepth} bits` : ''}
               {item.original.hdr ? ` · HDR ${item.original.transfer} · ${item.original.primaries}` : ' · SDR'} · {bytes(item.original.size)}
             </Row>
           )}
+          {item.original?.hdr && hdrLight(item.original) && <Row label="Brillo HDR">{hdrLight(item.original)}</Row>}
           {item.file && <Row label="JPG de Steam (SDR)">{item.file}</Row>}
           {item.original && <Row label="Archivo original">{item.original.file}</Row>}
         </>
@@ -185,7 +197,7 @@ const MAX_ZOOM = 8;
 function ShotView({ item, useOriginal, compare }: { item: Shot; useOriginal: boolean; compare: boolean }) {
   const [loaded, setLoaded] = useState(false);
   // En el comparador, a la izquierda siempre va el original HDR y a la derecha la JPG de Steam.
-  const orig = (useOriginal || compare) && !!item.original;
+  const orig = (useOriginal || compare) && !!item.original && item.original.viewable !== false;
   const [split, setSplit] = useState(0.5);
   const src = orig ? `mg://orig/${item.id}` : `mg://full/${item.id}`;
   useEffect(() => setLoaded(false), [src]);
@@ -406,7 +418,8 @@ export default function Viewer({
   if (!item) return null;
   const shot = item.kind === 'shot' ? item : null;
   const video = item.kind !== 'shot' ? (item as VideoItem) : null;
-  const hasHdrOriginal = !!shot?.original?.hdr;
+  // JPEG XR no lo pinta Chromium ni lo lee ffmpeg: para eso se queda la JPG de Steam.
+  const hasHdrOriginal = !!shot?.original?.hdr && shot.original.viewable !== false;
   const showingHdr = shot ? hasHdrOriginal && useOriginal : !!video?.hdr;
   const accountName = accounts.find((a) => a.id === item.account)?.name || item.account;
 
@@ -441,7 +454,7 @@ export default function Viewer({
           )}
           {hasHdrOriginal && (
             <IconButton
-              title={useOriginal ? 'Viendo el original HDR (AVIF). Pulsa para ver la JPG SDR de Steam (H)' : 'Viendo la JPG SDR de Steam. Pulsa para ver el original HDR (H)'}
+              title={useOriginal ? `Viendo el original HDR (${shot?.original?.format || 'AVIF'}). Pulsa para ver la JPG SDR de Steam (H)` : 'Viendo la JPG SDR de Steam. Pulsa para ver el original HDR (H)'}
               onClick={() => setUseOriginal((v) => !v)}
               active={useOriginal}
             >
@@ -473,10 +486,23 @@ export default function Viewer({
           )}
           {hasHdrOriginal && (
             <IconButton
-              title="Guardar una versión SDR bien adaptada para compartir (más contraste y color que la JPG de Steam)"
-              onClick={() => act(window.gallery.item.exportSdr(item.id), 'Versión SDR guardada en Imágenes\\MajinGallery y copiada')}
+              title="Exportar a SDR para compartir donde no entienden HDR: tonos medios iguales al original y luces altas comprimidas hasta el pico real de la captura (se copia al portapapeles)"
+              onClick={() =>
+                window.gallery.item
+                  .exportSdr(item.id)
+                  .then((r) => flash(`SDR guardada en Imágenes\\MajinGallery y copiada (pico ${r.peak} nits)`))
+                  .catch((e: Error) => flash(e.message))
+              }
             >
               <ImageDown className="size-5" />
+            </IconButton>
+          )}
+          {hasHdrOriginal && (
+            <IconButton
+              title={`Exportar en HDR nativo: copia del original ${shot?.original?.format || ''} con nombre legible, para quien lo vea en una pantalla HDR`}
+              onClick={() => act(window.gallery.item.exportHdr(item.id), 'Original HDR guardado en Imágenes\\MajinGallery')}
+            >
+              <SunMedium className="size-5" />
             </IconButton>
           )}
           {shot?.file && (

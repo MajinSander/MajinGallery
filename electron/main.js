@@ -521,7 +521,9 @@ async function thumbFor(it) {
   if (it.kind !== 'shot' && !it.thumb) return frameThumb(it);
   const src = thumbSource(it);
   if (!src) return null;
-  const out = path.join(P.thumbs, `${it.id}-${THUMB_SIZE}.jpg`);
+  // "-sdr": miniaturas de originales HDR adaptadas con ffmpeg (antes las hacía Windows).
+  const hdrOnly = it.kind === 'shot' && !it.file && it.original && it.original.hdr;
+  const out = path.join(P.thumbs, `${it.id}-${THUMB_SIZE}${hdrOnly ? '-sdr' : ''}.jpg`);
   try {
     const [o, s] = await Promise.all([fsp.stat(out), fsp.stat(src)]);
     if (o.mtimeMs >= s.mtimeMs) return out;
@@ -531,6 +533,16 @@ async function thumbFor(it) {
   }
   if (thumbJobs.has(it.id)) return thumbJobs.get(it.id);
   const job = (async () => {
+    // Original HDR sin JPG de Steam: el generador de Windows lo recorta o lo deja
+    // lavado; se adapta igual que al exportar a SDR.
+    const o = hdrOnly ? it.original : null;
+    if (o && o.viewable !== false) {
+      try {
+        await fsp.mkdir(P.thumbs, { recursive: true });
+        await hdrToSdr(src, out, o, { width: THUMB_SIZE });
+        return out;
+      } catch { /* probamos con Windows */ }
+    }
     let img = null;
     try {
       // Usa el generador de miniaturas de Windows: es asíncrono y entiende AVIF.
@@ -945,18 +957,38 @@ function registerIpc() {
     return setSettings({ archiveDir: dir });
   });
 
-  // --- Capturas HDR → SDR para compartir donde no entienden HDR ---
+  // --- Capturas HDR: versión SDR para compartir donde no entienden HDR, o el original tal cual ---
+  const hdrOriginalOf = (it) => {
+    const o = it.original && it.original.hdr ? it.original : null;
+    if (!o || !o.file || !fs.existsSync(o.file)) throw new Error('Esta captura no tiene original HDR disponible.');
+    return o;
+  };
+  const freeName = (base, ext) => {
+    let file = path.join(P.stills, `${base}${ext}`);
+    for (let n = 2; fs.existsSync(file); n++) file = path.join(P.stills, `${base} (${n})${ext}`);
+    return file;
+  };
+
   handle('shot:exportSdr', async (id) => {
     const it = itemOrThrow(id);
-    const src = it.original && it.original.hdr ? it.original.file : null;
-    if (!src || !fs.existsSync(src)) throw new Error('Esta captura no tiene original HDR disponible.');
+    const o = hdrOriginalOf(it);
+    if (o.viewable === false) throw new Error(`No se puede convertir un original ${o.format}.`);
     await fsp.mkdir(P.stills, { recursive: true });
-    const base = `${safeName(gameName(it.appId))} ${stamp(it.date)} SDR`;
-    let file = path.join(P.stills, `${base}.jpg`);
-    for (let n = 2; fs.existsSync(file); n++) file = path.join(P.stills, `${base} (${n}).jpg`);
-    await hdrToSdr(src, file);
+    const file = freeName(`${safeName(gameName(it.appId))} ${stamp(it.date)} SDR`, '.jpg');
+    const { peak } = await hdrToSdr(o.file, file, o);
     const img = nativeImage.createFromPath(file);
     if (!img.isEmpty()) await clipboard.write([new ClipboardItem({ 'image/png': new Blob([img.toPNG()], { type: 'image/png' }) })]);
+    return { file, peak };
+  });
+
+  // HDR nativo: copia del original (AVIF/PNG) con un nombre legible, para quien sí lo ve en HDR.
+  handle('shot:exportHdr', async (id) => {
+    const it = itemOrThrow(id);
+    const o = hdrOriginalOf(it);
+    await fsp.mkdir(P.stills, { recursive: true });
+    const file = freeName(`${safeName(gameName(it.appId))} ${stamp(it.date)} HDR`, o.ext.toLowerCase());
+    await fsp.copyFile(o.file, file, fs.constants.COPYFILE_EXCL);
+    shell.showItemInFolder(file);
     return { file };
   });
 

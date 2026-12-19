@@ -15,22 +15,69 @@ function colorInfo(primaries, transfer) {
   };
 }
 
-/** Formato y color de una captura original a partir de su cabecera. */
+// Valores fuera de esto son basura (cajas a cero o sin rellenar): mejor no enseñarlos.
+const nits = (v) => (v > 0 && v <= 10000 ? Math.round(v) : undefined);
+
+/**
+ * Metadatos de brillo HDR: MaxCLL / MaxFALL (luz del contenido) y el pico del monitor
+ * de masterización. Los monitores nuevos (p. ej. OLED con modo de 1000 nits) suelen
+ * dar capturas con picos mucho más altos que los 400-600 nits de antes.
+ */
+function lightInfo(head, { cll, mdcv, scale }) {
+  const out = {};
+  let i = head.indexOf(cll);
+  if (i >= 0 && i + 12 <= head.length) {
+    // AVIF 'clli': u16 MaxCLL, u16 MaxFALL (nits). PNG 'cLLi': u32 ×0.0001 nits.
+    if (scale === 1) {
+      out.maxCll = nits(head.readUInt16BE(i + 4));
+      out.maxFall = nits(head.readUInt16BE(i + 6));
+    } else {
+      out.maxCll = nits(head.readUInt32BE(i + 4) / 10000);
+      out.maxFall = nits(head.readUInt32BE(i + 8) / 10000);
+    }
+  }
+  i = head.indexOf(mdcv);
+  // 'mdcv' / 'mDCv': 8 × u16 de cromaticidades y después u32 de luminancia máx. y mín. (×0.0001 nits).
+  if (i >= 0 && i + 4 + 16 + 8 <= head.length) out.masteringMax = nits(head.readUInt32BE(i + 4 + 16) / 10000);
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+}
+
+// Solo se busca en las cabeceras: dentro de los datos comprimidos cualquier secuencia
+// de 4 bytes puede parecer una caja.
+function beforeData(head, tag) {
+  const i = head.indexOf(tag);
+  return i > 0 ? head.subarray(0, i) : head;
+}
+
+/** Formato, color, bits y brillo de una captura original a partir de su cabecera. */
 function imageInfo(head, ext) {
   ext = ext.toLowerCase();
-  if (ext === '.jxr') return { format: 'JXR', hdr: true, primaries: 'scRGB', transfer: 'Lineal' };
+  // ffmpeg ni Chromium leen JPEG XR: se indexa, pero no se puede ver ni convertir.
+  if (ext === '.jxr') return { format: 'JXR', hdr: true, primaries: 'scRGB', transfer: 'Lineal', viewable: false };
   if (!head) return { format: ext.slice(1).toUpperCase(), hdr: false };
   if (ext === '.avif') {
+    head = beforeData(head, 'mdat');
+    const info = { format: 'AVIF', hdr: false };
+    // Caja 'pixi': versión/flags (4), nº de canales (1) y bits de cada canal.
+    const px = head.indexOf('pixi');
+    if (px >= 0 && px + 10 <= head.length && head[px + 8] > 0) info.bitDepth = head[px + 9];
     // Caja 'colr' de tipo 'nclx': primarios (u16), transferencia (u16), matriz (u16).
     const i = head.indexOf('colrnclx');
-    if (i < 0) return { format: 'AVIF', hdr: false };
-    return { format: 'AVIF', ...colorInfo(head.readUInt16BE(i + 8), head.readUInt16BE(i + 10)) };
+    if (i < 0) return info;
+    Object.assign(info, colorInfo(head.readUInt16BE(i + 8), head.readUInt16BE(i + 10)));
+    return info.hdr ? { ...info, ...lightInfo(head, { cll: 'clli', mdcv: 'mdcv', scale: 1 }) } : info;
   }
   if (ext === '.png') {
+    head = beforeData(head, 'IDAT');
+    const info = { format: 'PNG', hdr: false };
+    // IHDR va siempre primero: la profundidad de bits está en el byte 24.
+    if (head.length > 24 && head.toString('latin1', 12, 16) === 'IHDR') info.bitDepth = head[24];
     // Fragmento cICP de PNG: primarios, transferencia, matriz, rango (un byte cada uno).
     const i = head.indexOf('cICP');
-    if (i < 0) return { format: 'PNG', hdr: false };
-    return { format: 'PNG', ...colorInfo(head[i + 4], head[i + 5]) };
+    if (i < 0) return info;
+    Object.assign(info, colorInfo(head[i + 4], head[i + 5]));
+    return info.hdr ? { ...info, ...lightInfo(head, { cll: 'cLLi', mdcv: 'mDCv', scale: 10000 }) } : info;
   }
   return { format: ext.slice(1).toUpperCase(), hdr: false };
 }

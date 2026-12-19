@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('gallery', {
     saveFrame: (id, t, bytes) => call('frame:save', id, t, bytes),
     revealFile: (file) => call('file:reveal', file),
     exportSdr: (id) => call('shot:exportSdr', id),
+    exportHdr: (id) => call('shot:exportHdr', id),
     trash: (ids) => call('shots:trash', ids),
     bursts: () => call('bursts:get'),
   },
