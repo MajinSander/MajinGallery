@@ -20,6 +20,7 @@ const EVENTS = new Set([
   'nav:game',
   'tv:toggle',
   'win:fullscreen',
+  'phone:status',
 ]);
 
 contextBridge.exposeInMainWorld('gallery', {
@@ -72,6 +73,10 @@ contextBridge.exposeInMainWorld('gallery', {
     setNote: (id, text) => call('lib:setNote', id, text),
     addMark: (id, t, label) => call('lib:addMark', id, t, label),
     removeMark: (id, markId) => call('lib:removeMark', id, markId),
+  },
+  phone: {
+    get: () => call('phone:get'),
+    forget: (id) => call('phone:forget', id),
   },
   storage: {
     get: () => call('storage:get'),

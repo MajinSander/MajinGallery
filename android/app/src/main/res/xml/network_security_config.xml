@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El PC se sirve por HTTP dentro de la red de casa (IP privada): se permite el tráfico sin cifrar. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
