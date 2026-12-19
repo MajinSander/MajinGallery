@@ -16,6 +16,8 @@ permissions:
 
 jobs:
   build:
+    # Las releases de la app de Android (android-v*) no son del programa del PC.
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'android-') }}
     runs-on: windows-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}

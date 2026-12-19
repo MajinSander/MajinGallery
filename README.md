@@ -29,6 +29,7 @@
 - **Modo TV.** Pantalla completa con letra grande que se maneja con el mando de Xbox o PlayStation. Start lo abre y lo cierra.
 - **Bandeja del sistema.** Al cerrar la ventana la app sigue en la bandeja, avisa de las capturas nuevas y puede arrancar con Windows.
 - **Funciona con Steam abierto.** Con Steam abierto solo lee los archivos: nunca bloquea nada, aunque esté grabando en ese momento. Lo único que borra archivos de Steam es *Mover a Drive*, y solo con Steam cerrado.
+- **App para Android.** Ve tus capturas en el móvil con las portadas y el arte de Steam, guárdalas en la galería del teléfono o compártelas en cualquier app. Funciona solo dentro de tu red de casa y lo que ya se sincronizó se ve también sin conexión.
 - **Se actualiza sola** desde las releases de este repositorio.
 
 ## Descarga
@@ -43,6 +44,23 @@ En [Releases](https://github.com/MajinSander/MajinGallery/releases/latest) hay d
 Solo funciona en Windows 10 y 11 de 64 bits. Para reproducir los clips hace falta una GPU que decodifique HEVC; las de los últimos años lo hacen.
 
 > El ejecutable no está firmado, así que la primera vez Windows SmartScreen puede avisar. Pulsa *Más información* y después *Ejecutar de todas formas*.
+
+## App para Android
+
+En [Releases](https://github.com/MajinSander/MajinGallery/releases) está `MajinGallery-Android-x.y.z.apk` (las releases `android-v…`). Necesita Android 8 o superior.
+
+1. En el PC, abre MajinGallery: en *Ajustes > App del móvil* tiene que estar activado *Permitir que el móvil se conecte*. La primera vez Windows pregunta si deja usar la red: marca **Redes privadas**.
+2. Instala el APK en el móvil (Android pedirá permiso para instalar apps de esa fuente).
+3. Abre la app con el móvil en el mismo Wi-Fi. Encuentra el PC sola (o escribe su IP, que sale en Ajustes) y te pide un código de 6 cifras que aparece en un aviso del PC.
+
+Qué hace:
+- **Juegos** con un carrusel del arte grande y el logo de Steam, y la biblioteca con las portadas.
+- **Recientes** y **Favoritos** (las estrellas y los álbumes que hiciste en el PC; desde el móvil también se pueden marcar).
+- **Visor** a pantalla completa con zoom, tira de miniaturas, tus notas y la información de la captura.
+- **Guardar en el móvil** (en *Imágenes/MajinGallery/<juego>*) y **Compartir** en otra app, una o varias (pulsación larga para elegir). Con las capturas HDR eliges la JPG de Steam, una **SDR mejorada** convertida en el PC desde el original HDR, o el original tal cual.
+- **Sin conexión**: guarda siempre las portadas y las miniaturas, y a resolución completa lo que abres. Puedes guardar un juego entero o activar *Guardar todo a resolución completa* en los ajustes de la app.
+
+Cómo se conectan: el PC escucha en el puerto TCP 47821 (la API) y en el UDP 47822 (para que el móvil lo encuentre). Solo acepta conexiones de la red local y de móviles vinculados; cada móvil tiene su propio token y se puede *Olvidar* desde Ajustes. El código de la app está en [`android/`](android) (Kotlin + Jetpack Compose).
 
 ## Atajos
 
@@ -73,6 +91,8 @@ Variables para probar:
 - `MG_USER_DATA=<carpeta>`: usa otra carpeta de datos.
 - `MG_STEAM_ROOT=<carpeta>`: lee un Steam de pega con la misma estructura, para probar Mover sin tocar el de verdad.
 - `MG_NO_UPDATE=1`: no busca actualizaciones.
+
+**App de Android:** `cd android && ./gradlew assembleRelease` (necesita el SDK de Android). El workflow `.github/workflows/android.yml` la compila en cada cambio en `android/`; si el repositorio tiene los secretos de firma `MG_KEYSTORE_B64`, `MG_KEYSTORE_PASSWORD`, `MG_KEY_ALIAS` y `MG_KEY_PASSWORD`, además publica la release `android-vX.Y.Z` (como pre-release, para que el actualizador del PC no la tome por suya). Para probar las pantallas sin móvil: `MG_TEST_SERVER=<carpeta> ./gradlew testDebugUnitTest` recorre la app contra un PC de pega y deja capturas en `android/app/build/screens`.
 
 **Publicar una versión:** crea una release con la etiqueta `vX.Y.Z`. El workflow `.github/workflows/release.yml` compila y adjunta el instalador, el portable y el `latest.yml` que usa el actualizador.
 

@@ -1,6 +1,7 @@
-import { Cloud, FolderOpen, Monitor, RefreshCw, Tv } from 'lucide-react';
-import type { ReactNode } from 'react';
-import type { Settings, UpdateStatus } from '../types';
+import { Cloud, FolderOpen, Monitor, RefreshCw, Smartphone, Tv, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { shortDate, time } from '../lib/format';
+import type { PhoneStatus, Settings, UpdateStatus } from '../types';
 
 function Section({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
@@ -110,6 +111,8 @@ export default function SettingsPage({ settings, update, onTv }: { settings: Set
         />
       </Section>
 
+      <PhoneSection enabled={settings.phoneEnabled} onToggle={(v) => set({ phoneEnabled: v })} />
+
       <Section icon={<Tv className="size-5 text-brand" />} title="Modo TV">
         <p className="text-sm text-muted">
           Pantalla completa con letra grande para la tele, manejable con el mando: cruceta o stick para moverte, A para abrir, B para volver, LB y RB para cambiar de
@@ -151,5 +154,78 @@ export default function SettingsPage({ settings, update, onTv }: { settings: Set
         </div>
       </Section>
     </div>
+  );
+}
+
+function PhoneSection({ enabled, onToggle }: { enabled: boolean; onToggle: (v: boolean) => void }) {
+  const [st, setSt] = useState<PhoneStatus | null>(null);
+  const [, tick] = useState(0);
+  useEffect(() => {
+    window.gallery.phone.get().then(setSt).catch(() => {});
+    const off = window.gallery.on('phone:status', setSt);
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => {
+      off();
+      clearInterval(t);
+    };
+  }, []);
+  const pairing = st?.pairing && st.pairing.expires > Date.now() ? st.pairing : null;
+  return (
+    <Section icon={<Smartphone className="size-5 text-brand" />} title="App del móvil">
+      <p className="text-sm text-muted">
+        La app de Android ve tus capturas con las portadas de Steam, las guarda para verlas sin conexión y las exporta o comparte. Solo funciona dentro de tu red de casa
+        y solo con los móviles que vincules aquí.
+      </p>
+      <Toggle
+        label="Permitir que el móvil se conecte"
+        hint="La primera vez, Windows pregunta si deja a MajinGallery usar la red: marca «Redes privadas»."
+        checked={enabled}
+        onChange={onToggle}
+      />
+      {enabled && st && (
+        <>
+          {st.error && <p className="text-xs text-warn">{st.error}</p>}
+          {pairing && (
+            <div className="rounded-md bg-brand/15 px-4 py-3">
+              <div className="text-sm text-normal">
+                <b className="text-strong">{pairing.device}</b> quiere vincularse. Escribe este código en el móvil:
+              </div>
+              <div className="selectable mt-2 font-mono text-4xl font-bold tracking-[0.3em] text-strong">{pairing.code}</div>
+              <div className="mt-1 text-xs text-muted">Caduca en {Math.max(0, Math.ceil((pairing.expires - Date.now()) / 1000))} s</div>
+            </div>
+          )}
+          <div className="rounded-md bg-input px-4 py-3">
+            <div className="text-xs font-semibold uppercase tracking-wide text-faint">Dirección de este PC</div>
+            <div className="selectable mt-1 text-sm text-normal">
+              {st.addresses.length ? st.addresses.map((a) => `${a.address}:${st.port}`).join(' · ') : 'Sin red local'}
+            </div>
+            <div className="mt-1 text-xs text-muted">La app la encuentra sola; si no, escríbela a mano en la app.</div>
+          </div>
+          <div>
+            <div className="text-sm text-normal">Móviles vinculados</div>
+            {st.devices.length ? (
+              <ul className="mt-2 divide-y divide-white/5 rounded-md bg-input">
+                {st.devices.map((d) => (
+                  <li key={d.id} className="flex items-center justify-between gap-3 px-4 py-2">
+                    <span>
+                      <span className="block text-sm text-normal">{d.name}</span>
+                      <span className="block text-xs text-muted">
+                        {d.lastSeen ? `Última conexión: ${shortDate(d.lastSeen)}, ${time(d.lastSeen)}` : `Vinculado el ${shortDate(d.created)}`}
+                      </span>
+                    </span>
+                    <button type="button" className={btn} title="Deja de tener acceso" onClick={() => window.gallery.phone.forget(d.id).catch(() => {})}>
+                      <X className="size-4" />
+                      Olvidar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-xs text-muted">Ninguno todavía. Abre la app en el móvil, conectado al mismo Wi-Fi, y pulsa «Vincular».</p>
+            )}
+          </div>
+        </>
+      )}
+    </Section>
   );
 }
