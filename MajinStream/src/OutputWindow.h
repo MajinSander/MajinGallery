@@ -8,7 +8,8 @@
 class OutputWindow
 {
 public:
-    static constexpr wchar_t kTitle[] = L"Discord HDR Helper Output";
+    // Title while idle. During a window capture it takes the game's name.
+    static constexpr wchar_t kTitle[] = L"MajinStream";
 
     void Create(HINSTANCE instance, const Gpu& gpu, std::function<void()> onRightClick);
     HWND Hwnd() const { return m_hwnd; }
@@ -19,6 +20,9 @@ public:
     // 1 leaves it unchanged.
     void SetLevel(float scale) { m_whiteScale = std::clamp(scale, 0.01f, 1.f); }
     void SetVisible(bool visible);
+    void SetTitle(const std::wstring& title) { SetWindowTextW(m_hwnd, title.c_str()); }
+    // Moves the window to the top-left corner of a monitor (its bounds in desktop coordinates).
+    void MoveToMonitor(const RECT& bounds);
     bool Visible() const { return m_hwnd && IsWindowVisible(m_hwnd); }
     // Makes the window exactly the source's resolution, even if that's larger than
     // the screen. Discord records the window at its size, so anything smaller loses detail.

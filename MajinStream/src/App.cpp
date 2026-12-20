@@ -1,5 +1,6 @@
 #include "App.h"
 #include "Panel.h"
+#include "WindowUtil.h"
 
 #include <DirectXPackedVector.h>
 
@@ -15,14 +16,36 @@ App::~App()
         CloseHandle(m_frameEvent);
 }
 
-float App::EffectiveWhite() const
+namespace
 {
-    return settings.sdrWhiteNits > 0 ? float(settings.sdrWhiteNits) : m_display.sdrWhiteNits;
+    // BT.2408 reference white: where HDR games put paper white (UI, white walls)
+    // by default, and what MajinGallery's SDR export maps to SDR white.
+    constexpr float kReferenceWhite = 203.f;
 }
 
+// Paper white of the picture, which becomes SDR 100% white. SDR content is
+// composed by Windows at the "SDR content brightness" level, so mapping that
+// level to white gives back exactly the picture the game would draw in SDR.
+float App::EffectiveWhite() const
+{
+    if (settings.sdrWhiteNits > 0)
+        return float(settings.sdrWhiteNits);
+    if (!m_display.hdr)
+        return 80.f; // An SDR display: scRGB 1.0 is already white.
+    return m_contentIsHdr ? kReferenceWhite : m_display.sdrWhiteNits;
+}
+
+// Brightest level the picture can reach. For an HDR game it's the peak the
+// source monitor reports in its EDID (games calibrate to it, and the monitor
+// clips above it). SDR content never goes past white, so nothing is compressed.
 float App::EffectivePeak() const
 {
-    return settings.peakNits > 0 ? float(settings.peakNits) : m_display.peakNits;
+    float white = EffectiveWhite();
+    if (settings.peakNits > 0)
+        return std::max(float(settings.peakNits), white);
+    if (!m_display.hdr || !m_contentIsHdr)
+        return white;
+    return std::max(m_display.SourcePeakNits(), white);
 }
 
 TonemapParams App::Params() const
@@ -31,7 +54,24 @@ TonemapParams App::Params() const
     p.mode = settings.mode;
     p.sdrWhiteNits = EffectiveWhite();
     p.peakNits = EffectivePeak();
+    p.rolloffStart = settings.rolloffStart / 100.f;
+    p.gamutCompression = settings.gamutCompression;
+    GamutLimits(m_display.edid, p.gamutLimits);
     return p;
+}
+
+void App::CheckContentBrightness()
+{
+    if (m_contentIsHdr || !m_display.hdr)
+        return;
+    // Brighter than SDR white (with a margin for rounding) can only come from HDR content.
+    float measured = m_tonemapper.MeasuredPeakNits();
+    if (measured > std::max(m_display.sdrWhiteNits, 80.f) * 1.15f + 5.f)
+    {
+        m_contentIsHdr = true;
+        m_tonemapper.Reprocess(Params());
+        m_output.Present(m_tonemapper);
+    }
 }
 
 void App::RefreshDisplayInfo()
@@ -73,6 +113,7 @@ void App::ApplySettings()
     m_panel->SetExcludedFromCapture(settings.hidePanelFromCapture);
     m_tonemapper.Reprocess(Params());
     m_output.Present(m_tonemapper);
+    UpdateStreamTitle();
     UpdateAudio();
 }
 
@@ -95,6 +136,7 @@ void App::StartCapture(winrt::Windows::Graphics::Capture::GraphicsCaptureItem co
         [panel] { PostMessageW(panel, Panel::WM_APP_SOURCE_CLOSED, 0, 0); });
 
     m_lastError.clear();
+    m_contentIsHdr = false;
     m_framesThisSecond = 0;
     m_fps = 0.f;
     m_fpsWindowStart = steady_clock::now();
@@ -102,8 +144,45 @@ void App::StartCapture(winrt::Windows::Graphics::Capture::GraphicsCaptureItem co
 
     auto size = item.Size();
     m_output.SetVisible(true);
+    PlaceOutputOnHdrDisplay();
     m_output.SizeToSource(UINT(size.Width), UINT(size.Height));
+    UpdateStreamTitle();
     UpdateAudio();
+}
+
+// Discord streams a window on an SDR monitor too dark when an HDR monitor is
+// connected, so the output goes to an HDR monitor: the source's, if it is one.
+void App::PlaceOutputOnHdrDisplay()
+{
+    if (!settings.outputOnHdrDisplay)
+        return;
+    HMONITOR current = MonitorFromWindow(m_output.Hwnd(), MONITOR_DEFAULTTONEAREST);
+    if (QueryDisplay(current).hdr)
+        return;
+    std::optional<DisplayInfo> target;
+    for (const auto& d : EnumerateDisplays())
+    {
+        if (!d.hdr)
+            continue;
+        if (!target || d.monitor == m_display.monitor)
+            target = d;
+    }
+    if (target)
+        m_output.MoveToMonitor(target->bounds);
+}
+
+// The output window is what Discord lists and labels the stream with, so it
+// carries the game's name instead of the app's.
+void App::UpdateStreamTitle()
+{
+    std::wstring title = L"MajinStream";
+    if (settings.useGameName && m_sourceWindow && !m_sourceName.empty())
+        title = m_sourceName;
+    if (title != m_streamTitle)
+    {
+        m_streamTitle = title;
+        m_output.SetTitle(title);
+    }
 }
 
 void App::CaptureMonitor(const DisplayInfo& display)
@@ -117,7 +196,7 @@ void App::CaptureMonitor(const DisplayInfo& display)
     }
     catch (winrt::hresult_error const& e)
     {
-        StopCapture(L"Couldn't capture that display. " + std::wstring(e.message()));
+        StopCapture(L"No se ha podido capturar esa pantalla. " + std::wstring(e.message()));
     }
 }
 
@@ -126,19 +205,25 @@ void App::CaptureWindow(HWND window, const std::wstring& name)
     StopCapture();
     if (!IsWindow(window))
     {
-        StopCapture(L"That window has closed.");
+        StopCapture(L"Esa ventana se ha cerrado.");
         return;
     }
     try
     {
         m_sourceWindow = window;
         m_sourceName = name;
+        m_sourceExe = WindowUtil::ProcessExe(window);
+        if (!m_sourceExe.empty() && WindowUtil::Lower(m_sourceExe) != WindowUtil::Lower(settings.lastGameExe))
+        {
+            settings.lastGameExe = m_sourceExe;
+            m_settingsDirty = true;
+        }
         StartCapture(Capture::CreateItemForWindow(window));
     }
     catch (winrt::hresult_error const& e)
     {
-        StopCapture(L"Couldn't capture that window. Games in exclusive fullscreen can't be captured; "
-                    L"switch them to borderless or windowed. (" + std::wstring(e.message()) + L")");
+        StopCapture(L"No se ha podido capturar esa ventana. Los juegos en pantalla completa exclusiva no se "
+                    L"pueden capturar: ponlos en ventana sin bordes. (" + std::wstring(e.message()) + L")");
     }
 }
 
@@ -150,17 +235,123 @@ void App::StopCapture(const std::wstring& error)
     m_sourceMonitor = nullptr;
     m_sourceWindow = nullptr;
     m_sourceName.clear();
+    m_sourceExe.clear();
+    m_contentIsHdr = false;
     m_lastError = error;
     m_fps = 0.f;
     m_tonemapper.Clear();
     RefreshDisplayInfo();
     m_output.Present(m_tonemapper);
+    UpdateStreamTitle();
     UpdateAudio();
+}
+
+void App::StopCaptureByUser()
+{
+    m_autoCaptureArmed = false;
+    StopCapture();
 }
 
 void App::OnSourceClosed()
 {
-    StopCapture(L"The captured window was closed.");
+    StopCapture(settings.autoCapture && !settings.lastGameExe.empty()
+                    ? L"El juego se ha cerrado. Se volverá a capturar en cuanto lo abras."
+                    : L"La ventana capturada se ha cerrado.");
+}
+
+// Captures the last game as soon as its window shows up, so streaming is just
+// "open the game, share MajinStream in Discord". A manual Stop holds off until
+// the game's window goes away (the game is closed or restarted).
+void App::AutoCaptureGame()
+{
+    if (!settings.autoCapture || settings.lastGameExe.empty())
+        return;
+    HWND game = WindowUtil::FindGameWindow(settings.lastGameExe);
+    if (!game)
+    {
+        m_autoCaptureArmed = true;
+        return;
+    }
+    if (m_capture || m_demo || !m_autoCaptureArmed)
+        return;
+    CaptureWindow(game, WindowUtil::WindowTitle(game));
+}
+
+void App::HandleCommands(const std::vector<std::wstring>& args)
+{
+    auto value = [](const std::wstring& arg, std::wstring_view flag) -> std::optional<std::wstring> {
+        if (arg.size() > flag.size() && arg.compare(0, flag.size(), flag) == 0)
+            return arg.substr(flag.size());
+        return std::nullopt;
+    };
+    for (const auto& arg : args)
+    {
+        if (arg == L"--show")
+            m_panel->BringToFront();
+        else if (arg == L"--stop")
+            StopCaptureByUser();
+        else if (arg == L"--quit")
+            PostQuitMessage(0);
+        else if (auto exe = value(arg, L"--game="))
+        {
+            settings.lastGameExe = *exe;
+            settings.autoCapture = true;
+            m_settingsDirty = true;
+            m_autoCaptureArmed = true;
+            if (HWND game = WindowUtil::FindGameWindow(*exe); game && game != m_sourceWindow)
+                CaptureWindow(game, WindowUtil::WindowTitle(game));
+        }
+        else if (auto index = value(arg, L"--display="))
+        {
+            auto displays = EnumerateDisplays();
+            int i = _wtoi(index->c_str()) - 1;
+            if (i >= 0 && i < int(displays.size()))
+                CaptureMonitor(displays[size_t(i)]);
+        }
+    }
+}
+
+// %APPDATA%\MajinStream\status.json, rewritten when it changes, for MajinLauncher.
+void App::WriteStatus()
+{
+    auto escape = [](const std::wstring& w) {
+        std::string s = WindowUtil::Utf8(w), out;
+        for (char c : s)
+        {
+            if (c == '"' || c == '\\')
+                out += '\\';
+            if (static_cast<unsigned char>(c) >= 0x20)
+                out += c;
+        }
+        return out;
+    };
+    char buf[1024];
+    snprintf(buf, sizeof(buf),
+             "{\"capturing\":%s,\"source\":\"%s\",\"exe\":\"%s\",\"streamTitle\":\"%s\",\"hdrContent\":%s,"
+             "\"whiteNits\":%.0f,\"peakNits\":%.0f,\"fps\":%.0f,\"pid\":%lu}",
+             Capturing() ? "true" : "false", escape(m_sourceName).c_str(), escape(m_sourceExe).c_str(),
+             escape(m_streamTitle).c_str(), m_contentIsHdr ? "true" : "false", EffectiveWhite(), EffectivePeak(), m_fps,
+             GetCurrentProcessId());
+    if (buf == m_lastStatus)
+        return;
+    m_lastStatus = buf;
+
+    PWSTR appData = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)))
+    {
+        std::wstring dir = std::wstring(appData) + L"\\MajinStream";
+        CreateDirectoryW(dir.c_str(), nullptr);
+        std::wstring tmp = dir + L"\\status.json.tmp", path = dir + L"\\status.json";
+        HANDLE file = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            DWORD written = 0;
+            WriteFile(file, m_lastStatus.data(), DWORD(m_lastStatus.size()), &written, nullptr);
+            CloseHandle(file);
+            MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+    }
+    CoTaskMemFree(appData);
 }
 
 void App::ProcessFrame()
@@ -175,12 +366,13 @@ void App::ProcessFrame()
         auto size = frame.ContentSize();
         m_tonemapper.Process(Capture::GetTexture(frame).get(), UINT(size.Width), UINT(size.Height), Params());
         frame.Close();
+        CheckContentBrightness();
         m_output.Present(m_tonemapper);
         ++m_framesThisSecond;
     }
     catch (winrt::hresult_error const& e)
     {
-        StopCapture(L"Capture stopped unexpectedly. " + std::wstring(e.message()));
+        StopCapture(L"La captura se ha detenido de forma inesperada. " + std::wstring(e.message()));
     }
 }
 
@@ -236,14 +428,15 @@ void App::StartDemo()
     winrt::check_hresult(m_gpu.device->CreateTexture2D(&desc, &data, m_demoFrame.put()));
 
     m_demo = true;
-    m_sourceName = L"HDR test pattern";
+    m_sourceName = L"Imagen de prueba HDR";
     m_display.hdr = true;
     m_display.sdrWhiteNits = 240.f;
     m_display.peakNits = 1000.f;
+    m_contentIsHdr = true;
     m_tonemapper.Process(m_demoFrame.get(), W, H, Params());
 }
 
-int App::Run(HINSTANCE instance, int showCmd, const std::wstring& screenshotPath)
+int App::Run(HINSTANCE instance, int showCmd, const std::wstring& screenshotPath, const std::vector<std::wstring>& args)
 {
     settings.Load();
     m_gpu.Init();
@@ -267,6 +460,10 @@ int App::Run(HINSTANCE instance, int showCmd, const std::wstring& screenshotPath
     {
         settings = Settings{}; // Defaults, not the user's saved settings.
         StartDemo();
+    }
+    else
+    {
+        HandleCommands(args);
     }
 
     for (;;)
@@ -313,6 +510,12 @@ int App::Run(HINSTANCE instance, int showCmd, const std::wstring& screenshotPath
         }
         if (now - m_lastDisplayRefresh >= seconds(2))
             RefreshDisplayInfo();
+        if (now - m_lastAutoCapture >= seconds(2) && screenshotPath.empty())
+        {
+            m_lastAutoCapture = now;
+            AutoCaptureGame();
+            WriteStatus();
+        }
 
         // The panel presents with vsync, which paces this loop. When it's hidden,
         // sleep until a frame or a message arrives instead of spinning.

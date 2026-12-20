@@ -2,8 +2,11 @@
 
 namespace
 {
-    constexpr wchar_t kSection[] = L"Tonemap";
+    constexpr wchar_t kSection[] = L"Picture";
+    constexpr wchar_t kStreamSection[] = L"Stream";
     constexpr wchar_t kAudioSection[] = L"Audio";
+    constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    constexpr wchar_t kRunValue[] = L"MajinStream";
 
     std::wstring SettingsPath()
     {
@@ -12,7 +15,7 @@ namespace
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)))
         {
             path = appData;
-            path += L"\\DiscordHDRHelper";
+            path += L"\\MajinStream";
             CreateDirectoryW(path.c_str(), nullptr);
             path += L"\\settings.ini";
         }
@@ -20,9 +23,26 @@ namespace
         return path;
     }
 
-    void WriteInt(const std::wstring& path, const wchar_t* key, int value)
+    int ReadInt(const std::wstring& path, const wchar_t* section, const wchar_t* key, int fallback, int lo, int hi)
     {
-        WritePrivateProfileStringW(kSection, key, std::to_wstring(value).c_str(), path.c_str());
+        return std::clamp<int>(int(GetPrivateProfileIntW(section, key, fallback, path.c_str())), lo, hi);
+    }
+
+    bool ReadBool(const std::wstring& path, const wchar_t* section, const wchar_t* key, bool fallback)
+    {
+        return GetPrivateProfileIntW(section, key, fallback ? 1 : 0, path.c_str()) != 0;
+    }
+
+    std::wstring ReadString(const std::wstring& path, const wchar_t* section, const wchar_t* key)
+    {
+        wchar_t buffer[1024] = {};
+        GetPrivateProfileStringW(section, key, L"", buffer, ARRAYSIZE(buffer), path.c_str());
+        return buffer;
+    }
+
+    void Write(const std::wstring& path, const wchar_t* section, const wchar_t* key, int value)
+    {
+        WritePrivateProfileStringW(section, key, std::to_wstring(value).c_str(), path.c_str());
     }
 }
 
@@ -31,18 +51,22 @@ void Settings::Load()
     auto path = SettingsPath();
     if (path.empty())
         return;
-    mode = static_cast<TonemapMode>(std::clamp<int>(GetPrivateProfileIntW(kSection, L"Mode", 0, path.c_str()), 0, 2));
-    sdrWhiteNits = std::clamp<int>(GetPrivateProfileIntW(kSection, L"SdrWhiteNits", 0, path.c_str()), 0, 1000);
-    peakNits = std::clamp<int>(GetPrivateProfileIntW(kSection, L"PeakNits", 0, path.c_str()), 0, 10000);
-    captureCursor = GetPrivateProfileIntW(kSection, L"CaptureCursor", 1, path.c_str()) != 0;
-    outputInBackground = GetPrivateProfileIntW(kSection, L"OutputInBackground", 1, path.c_str()) != 0;
-    hidePanelFromCapture = GetPrivateProfileIntW(kSection, L"HidePanelFromCapture", 1, path.c_str()) != 0;
-    streamLevel = std::clamp<int>(GetPrivateProfileIntW(kSection, L"StreamBrightness", 100, path.c_str()), 10, 100);
-    audioEnabled = GetPrivateProfileIntW(kAudioSection, L"Enabled", 1, path.c_str()) != 0;
-    audioMode = std::clamp<int>(GetPrivateProfileIntW(kAudioSection, L"Mode", 0, path.c_str()), 0, 1);
-    wchar_t device[512] = {};
-    GetPrivateProfileStringW(kAudioSection, L"Device", L"", device, ARRAYSIZE(device), path.c_str());
-    audioDevice = device;
+    mode = static_cast<TonemapMode>(ReadInt(path, kSection, L"Mode", 0, 0, 3));
+    sdrWhiteNits = ReadInt(path, kSection, L"SdrWhiteNits", 0, 0, 1000);
+    peakNits = ReadInt(path, kSection, L"PeakNits", 0, 0, 10000);
+    rolloffStart = ReadInt(path, kSection, L"RolloffStart", 50, 10, 95);
+    gamutCompression = ReadBool(path, kSection, L"GamutCompression", true);
+    streamLevel = ReadInt(path, kSection, L"StreamBrightness", 100, 10, 100);
+    captureCursor = ReadBool(path, kStreamSection, L"CaptureCursor", true);
+    outputInBackground = ReadBool(path, kStreamSection, L"OutputInBackground", true);
+    outputOnHdrDisplay = ReadBool(path, kStreamSection, L"OutputOnHdrDisplay", true);
+    hidePanelFromCapture = ReadBool(path, kStreamSection, L"HidePanelFromCapture", true);
+    useGameName = ReadBool(path, kStreamSection, L"UseGameName", true);
+    autoCapture = ReadBool(path, kStreamSection, L"AutoCapture", true);
+    lastGameExe = ReadString(path, kStreamSection, L"LastGame");
+    audioEnabled = ReadBool(path, kAudioSection, L"Enabled", true);
+    audioMode = ReadInt(path, kAudioSection, L"Mode", 0, 0, 1);
+    audioDevice = ReadString(path, kAudioSection, L"Device");
 }
 
 void Settings::Save() const
@@ -50,14 +74,45 @@ void Settings::Save() const
     auto path = SettingsPath();
     if (path.empty())
         return;
-    WriteInt(path, L"Mode", static_cast<int>(mode));
-    WriteInt(path, L"SdrWhiteNits", sdrWhiteNits);
-    WriteInt(path, L"PeakNits", peakNits);
-    WriteInt(path, L"CaptureCursor", captureCursor ? 1 : 0);
-    WriteInt(path, L"OutputInBackground", outputInBackground ? 1 : 0);
-    WriteInt(path, L"HidePanelFromCapture", hidePanelFromCapture ? 1 : 0);
-    WriteInt(path, L"StreamBrightness", streamLevel);
-    WritePrivateProfileStringW(kAudioSection, L"Enabled", audioEnabled ? L"1" : L"0", path.c_str());
-    WritePrivateProfileStringW(kAudioSection, L"Mode", std::to_wstring(audioMode).c_str(), path.c_str());
+    Write(path, kSection, L"Mode", static_cast<int>(mode));
+    Write(path, kSection, L"SdrWhiteNits", sdrWhiteNits);
+    Write(path, kSection, L"PeakNits", peakNits);
+    Write(path, kSection, L"RolloffStart", rolloffStart);
+    Write(path, kSection, L"GamutCompression", gamutCompression);
+    Write(path, kSection, L"StreamBrightness", streamLevel);
+    Write(path, kStreamSection, L"CaptureCursor", captureCursor);
+    Write(path, kStreamSection, L"OutputInBackground", outputInBackground);
+    Write(path, kStreamSection, L"OutputOnHdrDisplay", outputOnHdrDisplay);
+    Write(path, kStreamSection, L"HidePanelFromCapture", hidePanelFromCapture);
+    Write(path, kStreamSection, L"UseGameName", useGameName);
+    Write(path, kStreamSection, L"AutoCapture", autoCapture);
+    WritePrivateProfileStringW(kStreamSection, L"LastGame", lastGameExe.c_str(), path.c_str());
+    Write(path, kAudioSection, L"Enabled", audioEnabled);
+    Write(path, kAudioSection, L"Mode", audioMode);
     WritePrivateProfileStringW(kAudioSection, L"Device", audioDevice.c_str(), path.c_str());
+}
+
+bool Settings::StartsWithWindows()
+{
+    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+}
+
+void Settings::SetStartWithWindows(bool enabled)
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS)
+        return;
+    if (enabled)
+    {
+        wchar_t exe[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring command = L"\"" + std::wstring(exe) + L"\" --minimized";
+        RegSetValueExW(key, kRunValue, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                       DWORD((command.size() + 1) * sizeof(wchar_t)));
+    }
+    else
+    {
+        RegDeleteValueW(key, kRunValue);
+    }
+    RegCloseKey(key);
 }

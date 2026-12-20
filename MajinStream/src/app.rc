@@ -12,12 +12,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "Discord HDR Helper"
+            VALUE "FileDescription", "MajinStream"
             VALUE "FileVersion", APP_VERSION
-            VALUE "InternalName", "DiscordHDRHelper"
-            VALUE "LegalCopyright", "MIT License"
-            VALUE "OriginalFilename", "DiscordHDRHelper.exe"
-            VALUE "ProductName", "Discord HDR Helper"
+            VALUE "InternalName", "MajinStream"
+            VALUE "LegalCopyright", "MIT License (c) 2026 10-Gauge, MajinSander"
+            VALUE "OriginalFilename", "MajinStream.exe"
+            VALUE "ProductName", "MajinStream"
             VALUE "ProductVersion", APP_VERSION
         END
     END

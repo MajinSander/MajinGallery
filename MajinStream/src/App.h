@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 
 class Panel;
 
@@ -23,7 +24,7 @@ public:
 
     // screenshotPath: when set, shows a built-in HDR test pattern, saves a
     // screenshot of the control panel to that path and exits.
-    int Run(HINSTANCE instance, int showCmd, const std::wstring& screenshotPath = {});
+    int Run(HINSTANCE instance, int showCmd, const std::wstring& screenshotPath, const std::vector<std::wstring>& args);
 
     Settings settings;
 
@@ -37,6 +38,10 @@ public:
 
     float EffectiveWhite() const;
     float EffectivePeak() const;
+    // True once the captured picture has gone brighter than SDR white: an HDR game.
+    bool ContentIsHdr() const { return m_contentIsHdr; }
+    float MeasuredPeakNits() const { return m_tonemapper.MeasuredPeakNits(); }
+    const std::wstring& StreamTitle() const { return m_streamTitle; }
 
     const Gpu& GetGpu() const { return m_gpu; }
     const Tonemapper& GetTonemapper() const { return m_tonemapper; }
@@ -46,7 +51,13 @@ public:
     void CaptureMonitor(const DisplayInfo& display);
     void CaptureWindow(HWND window, const std::wstring& name);
     void StopCapture(const std::wstring& error = {});
+    // Stop pressed by the user: don't capture the same game again until it restarts.
+    void StopCaptureByUser();
     void OnSourceClosed();
+
+    // Command-line options, from this launch or forwarded by a second launch
+    // (MajinLauncher drives MajinStream this way). See README for the list.
+    void HandleCommands(const std::vector<std::wstring>& args);
 
     // Call after changing `settings`: saves them and applies them right away.
     void ApplySettings();
@@ -59,6 +70,11 @@ private:
     TonemapParams Params() const;
     void UpdateAudio();
     void UpdateOutputLevel();
+    void UpdateStreamTitle();
+    void PlaceOutputOnHdrDisplay();
+    void CheckContentBrightness();
+    void AutoCaptureGame();
+    void WriteStatus();
 
     Gpu m_gpu;
     Tonemapper m_tonemapper;
@@ -75,6 +91,12 @@ private:
     DisplayInfo m_display;
     bool m_settingsDirty = false;
     bool m_demo = false;
+    bool m_contentIsHdr = false;
+    bool m_autoCaptureArmed = true;
+    std::wstring m_sourceExe;
+    std::wstring m_streamTitle;
+    std::string m_lastStatus;
+    std::chrono::steady_clock::time_point m_lastAutoCapture{};
     winrt::com_ptr<ID3D11Texture2D> m_demoFrame;
 
     // Rolling frame-rate measurement for the status display.

@@ -1,145 +1,133 @@
 <p align="center">
-  <img src="res/icon-128.png" width="96" alt="Discord HDR Helper icon">
+  <img src="res/icon-128.png" width="96" alt="Icono de MajinStream">
 </p>
 
-<h1 align="center">Discord HDR Helper</h1>
+<h1 align="center">MajinStream</h1>
 
 <p align="center">
-  Stream your HDR screen to Discord without the blinding, washed-out picture.
+  Tu juego HDR en Discord, como si lo jugaras en SDR.
 </p>
 
-<p align="center">
-  <img src="docs/screenshot.png" alt="Discord HDR Helper control panel showing a tonemapped HDR test pattern">
-</p>
+Con el HDR de Windows activado, Discord transmite la pantalla como si fuera SDR y
+quien te ve recibe una imagen quemada y con los colores lavados.
 
-When Windows HDR is on, Discord's screen share reads your desktop as if it were
-plain SDR. Viewers see an image that is far too bright with faded colors.
+MajinStream se pone en medio: captura la ventana del juego en HDR, la convierte a
+SDR en la GPU y la muestra en una ventana de salida limpia. Compartes esa ventana en
+Discord y se ve como si el juego estuviera corriendo en SDR.
 
-Discord HDR Helper sits in between. It captures your display or a game window
-in full HDR precision, **tonemaps it to SDR on the GPU**, and shows the result
-in a clean output window. You share that window in Discord, and viewers see
-your screen the way it's meant to look.
+Basado en [Discord HDR Helper](https://github.com/10-Gauge/Discord-HDR-Helper) de
+10-Gauge (licencia MIT). Forma parte de MajinGallery y algún día irá dentro de
+MajinLauncher.
 
-## Features
+## Qué hace
 
-- **Accurate HDR → SDR tonemapping.** Uses the ITU-R BT.2390 curve. Normal
-  desktop content stays as it is and bright HDR highlights roll off smoothly
-  instead of clipping. Reinhard and Clip curves are also available.
-- **Auto brightness.** Reads the *SDR content brightness* slider from Windows
-  and the peak brightness your display reports, so it usually looks right with
-  no tuning.
-- **Live preview.** The control panel shows exactly what Discord will send.
-- **Displays or single windows.** Capture a whole monitor or just one game or app.
-- **Brings your game audio along.** Discord only sends sound from the app that
-  owns a shared window, so the helper replays your game's audio (or every app's,
-  minus Discord) from its own process for Discord to capture.
-- **Stays out of the way.** The output window can sit behind everything else
-  (Discord still captures it), and the control panel hides itself from screen
-  capture so it never appears in your stream.
-- **Light.** One small .exe that runs on the GPU and needs no install.
+- **Todo automático.** Mide el brillo de cada fotograma:
+  - Si el juego va en **SDR**, lo transmite tal cual: el blanco SDR de Windows pasa a
+    ser el blanco del stream, sin compresión. Idéntico a jugar en SDR.
+  - Si el juego va en **HDR**, el blanco del juego (203 nits, el estándar BT.2408 y lo
+    mismo que el export SDR de MajinGallery) pasa a ser el blanco SDR, y las luces se
+    comprimen con la curva Mobius hasta el pico de tu monitor.
+- **Usa el EDID de tus monitores.** El pico de brillo, el mínimo, la media y el gamut
+  salen de lo que dice el propio monitor HDR donde está el juego. La pestaña
+  *Pantallas* los muestra para cada monitor (la MSI como origen, la BenQ como
+  referencia SDR).
+- **Colores fuera de sRGB recogidos, no recortados.** Lo que tu monitor HDR muestra
+  más allá de sRGB se mete dentro de forma suave, sin cambiar el tono, en vez de
+  recortarse por canal.
+- **El nombre del juego en Discord.** La ventana de salida se llama como el juego, así
+  que en Discord aparece su nombre y no el del programa.
+- **Se captura solo.** Al abrir el último juego que usaste, MajinStream empieza a
+  capturarlo. Si lo cierras, espera a que lo vuelvas a abrir. Si pulsas *Parar*, no
+  lo vuelve a coger hasta que reinicies el juego.
+- **Sin límite de FPS.** Si el juego va a 120, la salida va a 120.
+- **La salida va sola a la pantalla HDR.** Con un monitor HDR y otro SDR conectados,
+  Discord oscurece las ventanas que están en el SDR.
+- **El audio del juego viaja con el stream.** Discord solo envía el sonido de la app
+  que tiene la ventana compartida, así que MajinStream reproduce el audio del juego
+  desde su propio proceso.
+- **Iniciar con Windows**, minimizado.
+- **Ajustes manuales escondidos.** En *Imagen > Ajustes manuales* puedes fijar el
+  blanco, el pico, la curva (SDR nativo, BT.2390, Reinhard o Recorte), dónde empieza
+  la compresión y la recogida de colores.
 
-## Requirements
+## Requisitos
 
-- Windows 10 version 2004 or newer (Windows 11 recommended, which also removes
-  the yellow capture border)
-- Audio passthrough requires Windows 11 or Windows build 20348 or newer;
-  ordinary Windows 10 desktop releases support video only.
-- A GPU with Direct3D 11 support
-- Discord desktop app
+- Windows 11 (o Windows 10 2004 para el vídeo; el audio necesita Windows 11 o la
+  compilación 20348).
+- Una GPU con Direct3D 11.
+- Discord de escritorio.
 
-## Getting started
+## Cómo se usa
 
-1. Download `DiscordHDRHelper.exe` from the
-   [latest release](https://github.com/10-Gauge/Discord-HDR-Helper/releases/latest)
-   (or the newest successful [build](https://github.com/10-Gauge/Discord-HDR-Helper/actions/workflows/build.yml)).
-2. Run it and pick a **display** or a **window** under *Source*.
-3. In Discord, start a screen share, open the **Applications** tab and choose
-   **Discord HDR Helper Output**. Not *Discord HDR Helper Settings*: that's the
-   control panel, and sharing it gives a stream at the panel's size.
-4. If the stream looks too bright or too dark, adjust **Stream brightness** on
-   the *Picture* tab. The tonemapping settings are under *Advanced tonemapping*.
+1. Abre `MajinStream.exe` y el juego en **ventana sin bordes** (la pantalla completa
+   exclusiva no se puede capturar).
+2. La primera vez, elige la ventana del juego en *Fuente*. Las siguientes veces se
+   captura solo.
+3. En **Audio**, elige una salida que no escuches (por ejemplo los altavoces de un
+   monitor) y apágala físicamente. **No silencies MajinStream en el mezclador de
+   Windows**, o Discord recibirá silencio.
+4. En Discord, comparte pantalla, abre **Aplicaciones** y elige la ventana con el
+   nombre del juego y el icono de MajinStream (no la del juego, ni *MajinStream ·
+   Ajustes*). Activa **Sonido**.
 
-### Audio
+### Consejos
 
-Discord sends sound only from the app whose window you share. Discord HDR Helper
-records the audio of the app you capture (or all apps except Discord when you
-capture a display) and replays it, so Discord picks it up from the output window.
-Make sure **Sound** is on in Discord's stream settings.
+- **No minimices la ventana de salida.** Discord no captura ventanas minimizadas. Se
+  queda detrás del resto de ventanas, y Discord la sigue capturando.
+- **Siempre tiene la resolución del juego.** Puede ser más grande que tu pantalla. Si
+  fuera más pequeña, el stream se vería borroso.
+- **Desactiva Auto HDR** en Windows si no lo necesitas: convierte juegos SDR en HDR.
+- Si un juego HDR tiene ajuste de *paper white* / brillo de interfaz, déjalo en 203
+  nits o pon el mismo valor en *Ajustes manuales > Blanco del juego*.
+- Los ajustes se guardan en `%APPDATA%\MajinStream\settings.ini`.
 
-The replay must remain **unmuted**: Windows process loopback applies the helper's
-session volume before Discord receives it. Earlier versions set this volume to
-zero in Automatic mode, which could also leave explicitly selected devices silent.
+## Control desde otros programas (MajinLauncher)
 
-By default the replay uses your normal output device, so you may hear the audio
-twice. In the **Audio** tab, choose an output you don't listen to, such as unused
-monitor speakers or the playback endpoint of a virtual audio cable. Keep the
-helper unmuted in Windows Volume Mixer. If needed, silence spare speakers using
-their physical controls rather than muting the helper's audio session.
+MajinStream solo se abre una vez. Si lo vuelves a lanzar con opciones, se las pasa a
+la copia que ya está abierta:
 
-If there is still no sound:
+| Opción | Qué hace |
+| --- | --- |
+| `--game=juego.exe` | Captura ese juego (ahora o en cuanto se abra) y lo recuerda |
+| `--display=N` | Captura la pantalla N (empezando en 1) |
+| `--stop` | Para la captura |
+| `--show` | Muestra el panel |
+| `--minimized` | Al arrancar, empieza minimizado |
+| `--quit` | Cierra MajinStream |
 
-- Share **Discord HDR Helper Output** from Discord's **Applications** tab and
-  enable **Sound**.
-- Play sound in the source app and check the helper's Audio meter. It measures
-  captured audio; it does not confirm that Discord or viewers receive it.
-- If the meter stays at zero, try **All apps** (some apps play sound from a
-  separate process). The source list reports silence, missing data, or the
-  failing Windows operation and error code. Failed captures retry automatically.
-- If the meter moves but viewers hear nothing, check the playback device and
-  the helper's Windows mixer volume, then restart the Discord screen share.
+El estado se escribe en `%APPDATA%\MajinStream\status.json` cuando cambia:
+`capturing`, `source`, `exe`, `streamTitle`, `hdrContent`, `whiteNits`, `peakNits`,
+`fps` y `pid`.
 
-### Tips
-
-- **Capture a window, not a display, when you can.** If you capture the display
-  that the output window is on and nothing covers the output window, it
-  captures itself (a "hall of mirrors"). Leaving *Keep output window in
-  background* on prevents this in normal use.
-- **Games must be borderless or windowed.** Windows can't capture a game in
-  exclusive fullscreen.
-- **The output window is always the source's exact size.** Discord records a
-  window at its size on screen, so a smaller output window means a blurrier,
-  jagged stream. The window can be larger than your screen; it stays behind
-  your other windows.
-- **Turn off Auto HDR** (Windows Settings > System > Display > HDR) unless you
-  need it. It turns SDR games into HDR, which Discord streams too bright.
-- **Keep the output window on your HDR display.** Discord streams windows on
-  an SDR monitor too dark when an HDR monitor is also connected.
-- **Don't minimize the output window.** Discord can't capture minimized windows,
-  so the output window has no minimize button. It stays behind your other
-  windows instead.
-- Settings are saved to `%APPDATA%\DiscordHDRHelper\settings.ini`.
-
-## How it works
+## Cómo funciona
 
 ```
-Display or window ──► Windows.Graphics.Capture (FP16 scRGB)
-                  ──► GPU tonemap (BT.2390 on max(R,G,B), normalized to SDR white)
-                  ──► 8-bit sRGB output window ──► Discord screen share
+Ventana del juego ──► Windows.Graphics.Capture (FP16 scRGB)
+                  ──► GPU: recogida de gamut → Mobius sobre max(R,G,B) → blanco SDR
+                  ──► sRGB de 8 bits en la ventana de salida ──► Discord
 ```
 
-Windows describes HDR desktop content as *scRGB*: linear light where 1.0 equals
-80 nits. SDR content sits at the user's SDR white level (often 200–300 nits)
-and HDR highlights can reach 1,000 nits or more. The shader turns each pixel
-into nits, compresses everything above the SDR white level into the SDR range
-with the BT.2390 roll-off, scales color by the brightest channel's ratio so
-hues hold, and writes the result through an sRGB render target.
+Windows describe el escritorio HDR en *scRGB*: luz lineal donde 1,0 son 80 nits. El
+shader pasa cada píxel a nits, lo divide entre el blanco del juego, comprime las
+luces con Mobius para que el pico del monitor caiga justo en el blanco, escala el
+color por la proporción del canal más brillante (para que no cambie el tono) y lo
+escribe con la curva sRGB, igual que lo codificaría un juego en SDR.
 
-## Building from source
+Un segundo pase reduce cada fotograma a 32×18 celdas con su máximo, unas cinco veces
+por segundo, para saber si el contenido supera el blanco SDR (es decir, si es HDR).
 
-You need Visual Studio 2022 or newer with the *Desktop development with C++* workload
-(it includes CMake and the Windows SDK with C++/WinRT).
+## Compilar
+
+Visual Studio 2022 o posterior con *Desarrollo para el escritorio con C++*:
 
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release
 ```
 
-The executable is written to `build\Release\DiscordHDRHelper.exe`. Dear ImGui is
-downloaded by CMake during configuration.
+El ejecutable queda en `build\Release\MajinStream.exe`. CMake descarga Dear ImGui.
+GitHub Actions lo compila en cada cambio y publica una pre-release `stream-v…`.
 
-For the optional Windows audio test and Discord verification steps, see
-[Audio passthrough fix and testing](docs/audio-fix.md).
+## Licencia
 
-## License
-
-[MIT](LICENSE)
+[MIT](LICENSE). Código original de 10-Gauge; los cambios de MajinStream, de MajinSander.

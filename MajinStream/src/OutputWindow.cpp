@@ -2,7 +2,7 @@
 
 namespace
 {
-    constexpr wchar_t kClass[] = L"DiscordHDRHelperOutput";
+    constexpr wchar_t kClass[] = L"MajinStreamOutput";
 
     // The tonemapped picture is sRGB-encoded SDR. whiteScale dims it in linear
     // light (the Stream brightness setting); a little dither hides banding.
@@ -95,6 +95,11 @@ void OutputWindow::SetInBackground(bool inBackground)
 {
     m_inBackground = inBackground;
     SetWindowPos(m_hwnd, inBackground ? HWND_BOTTOM : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void OutputWindow::MoveToMonitor(const RECT& bounds)
+{
+    SetWindowPos(m_hwnd, nullptr, bounds.left, bounds.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void OutputWindow::SizeToSource(UINT width, UINT height)
@@ -233,7 +238,7 @@ void OutputWindow::DrawIdle()
         target->CreateSolidColorBrush(D2D1::ColorF(0x6D6F78), brush.put());
         if (brush)
         {
-            constexpr wchar_t text[] = L"Waiting for a source…";
+            constexpr wchar_t text[] = L"MajinStream: esperando al juego…";
             target->DrawText(text, UINT32(std::size(text) - 1), format.get(), rect, brush.get());
         }
         target->PopAxisAlignedClip();
