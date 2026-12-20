@@ -73,4 +73,7 @@ jobs:
           name: MajinStream ${{ steps.version.outputs.version }} (build ${{ github.run_number }})
           body_path: MajinStream/docs/release-notes/v${{ steps.version.outputs.version }}.md
           prerelease: true
-          files: MajinStream/build/Release/MajinStream.exe
+          fail_on_unmatched_files: false
+          files: |
+            MajinStream/build/Release/MajinStream.exe
+            MajinStream/ui-screenshot.png
