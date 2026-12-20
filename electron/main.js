@@ -31,6 +31,7 @@ const { dhash, findBursts } = require('./lib/bursts');
 const { Updater, RELEASES_URL } = require('./lib/updater');
 const { Settings, Library } = require('./lib/store');
 const { Archiver, detectDriveRoots } = require('./lib/archive');
+const { PhoneServer } = require('./lib/phone');
 
 const DEV = process.argv.includes('--dev');
 const HIDDEN = process.argv.includes('--hidden');
@@ -68,6 +69,7 @@ let updater;
 let settings;
 let library;
 let archiver;
+let phone;
 let index = null; // { scannedAt, games, items }
 let byId = new Map();
 let scanCache = {};
@@ -100,6 +102,8 @@ function start() {
     library: path.join(userData, 'library.json'),
     archive: path.join(userData, 'archive.json'),
     hashes: path.join(userData, 'hashes.json'),
+    phone: path.join(userData, 'phone.json'),
+    phoneCache: path.join(userData, 'phone-sdr'),
     covers: path.join(userData, 'covers'),
     thumbs: path.join(userData, 'thumbs'),
     frames: path.join(userData, 'frames'),
@@ -118,7 +122,10 @@ function start() {
     library = new Library(P.library);
     await Promise.all([settings.load(), library.load()]);
     settings.on('change', (s) => send('settings:updated', publicSettings(s)));
-    library.on('change', (l) => send('library:updated', l));
+    library.on('change', (l) => {
+      send('library:updated', l);
+      if (phone) phone.touch();
+    });
 
     const saved = await readJson(P.index, null);
     if (saved && saved.version === INDEX_VERSION && saved.index) {
@@ -152,6 +159,25 @@ function start() {
     await archiver.load();
     archiver.on('update', (job) => send('archive:update', job));
     archiver.on('finished', () => rescan('archivo'));
+
+    phone = new PhoneServer({
+      log,
+      file: P.phone,
+      cacheDir: P.phoneCache,
+      version: app.getVersion(),
+      getIndex: () => index,
+      getItem: (id) => byId.get(id),
+      getLibrary: () => library.data,
+      toggleFavorite: (id) => library.toggleFavorite(id),
+      thumbFor: (it) => thumbFor(it),
+      coverFile: (name) => covers.fileFor(name),
+      hdrToSdr,
+    });
+    await phone.load();
+    phone.on('change', (st) => send('phone:status', st));
+    phone.on('pairing', ({ code, device }) => notify(`Código para ${device}`, `Escribe ${code} en el móvil para vincularlo con MajinGallery.`));
+    phone.on('paired', ({ device }) => notify('Móvil vinculado', `${device} ya puede ver tus capturas.`));
+    if (settings.data.phoneEnabled) phone.start();
 
     Menu.setApplicationMenu(null);
     registerProtocol();
@@ -444,6 +470,7 @@ async function rescan(reason) {
     // Lo que ya está en Drive se marca, y lo que se movió allí sigue apareciendo.
     const items = archiver.merge(scanned.items).sort((a, b) => b.date - a.date);
     setIndex({ scannedAt: Date.now(), games: await buildGames(items), items });
+    if (phone) phone.touch();
     lastError = null;
     send('index:updated', index);
     log.info(`Escaneo (${reason}): ${items.length} elementos en ${Date.now() - t0} ms`);
@@ -727,6 +754,10 @@ async function setSettings(patch) {
   if ('startWithWindows' in patch) {
     applyLoginItem(patch.startWithWindows);
     updateTrayMenu();
+  }
+  if ('phoneEnabled' in patch && !!patch.phoneEnabled !== !!prev.phoneEnabled) {
+    if (patch.phoneEnabled) await phone.start();
+    else await phone.stop();
   }
   if ('archiveDir' in patch && patch.archiveDir !== prev.archiveDir) {
     if (patch.archiveDir) {
@@ -1016,6 +1047,10 @@ function registerIpc() {
   handle('lib:setNote', (id, text) => library.setNote(id, text));
   handle('lib:addMark', (id, t, label) => library.addMark(id, t, label));
   handle('lib:removeMark', (id, markId) => library.removeMark(id, markId));
+
+  // --- App del móvil ---
+  handle('phone:get', () => phone.status());
+  handle('phone:forget', (id) => phone.forget(id));
 
   handle('storage:get', () => storageInfo());
   handle('storage:clearCache', async () => {

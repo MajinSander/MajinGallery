@@ -142,6 +142,7 @@ export interface Settings {
   closeToTray: boolean;
   startWithWindows: boolean;
   notifyNew: boolean;
+  phoneEnabled: boolean;
   driveRoots: string[];
   packaged: boolean;
   portable: boolean;
@@ -178,6 +179,17 @@ export interface Burst {
   ids: string[];
   /** La sugerida para conservar. */
   best: string;
+}
+
+/** Servidor para la app de Android. */
+export interface PhoneStatus {
+  enabled: boolean;
+  port: number;
+  error: string | null;
+  addresses: { name: string; address: string }[];
+  host: string;
+  devices: { id: string; name: string; created: number; lastSeen: number | null }[];
+  pairing: { code: string; device: string; expires: number } | null;
 }
 
 export interface StorageInfo {
@@ -260,6 +272,10 @@ declare global {
         addMark(id: string, t: number, label: string): Promise<UserMark>;
         removeMark(id: string, markId: string): Promise<void>;
       };
+      phone: {
+        get(): Promise<PhoneStatus>;
+        forget(id: string): Promise<void>;
+      };
       storage: {
         get(): Promise<StorageInfo>;
         clearCache(): Promise<void>;
@@ -287,6 +303,7 @@ declare global {
       on(channel: 'nav:game', cb: (appId: string) => void): () => void;
       on(channel: 'tv:toggle', cb: (on: boolean) => void): () => void;
       on(channel: 'win:fullscreen', cb: (on: boolean) => void): () => void;
+      on(channel: 'phone:status', cb: (st: PhoneStatus) => void): () => void;
     };
   }
 }

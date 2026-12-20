@@ -11,6 +11,7 @@ const SETTINGS_DEFAULTS = {
   startWithWindows: false,
   notifyNew: true,
   trayHintShown: false,
+  phoneEnabled: true, // servidor para la app de Android en la red local
 };
 
 class JsonStore extends EventEmitter {
