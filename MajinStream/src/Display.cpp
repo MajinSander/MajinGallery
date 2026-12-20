@@ -41,7 +41,10 @@ namespace
             target.header.adapterId = paths[i].targetInfo.adapterId;
             target.header.id = paths[i].targetInfo.id;
             if (DisplayConfigGetDeviceInfo(&target.header) == ERROR_SUCCESS)
+            {
                 info.friendlyName = target.monitorFriendlyDeviceName;
+                info.edid = ReadEdid(target.monitorDevicePath);
+            }
             return;
         }
     }
@@ -72,6 +75,15 @@ namespace
             adapter = nullptr;
         }
     }
+}
+
+std::wstring DisplayInfo::DisplayName() const
+{
+    if (!edid.name.empty())
+        return edid.name;
+    if (!friendlyName.empty())
+        return friendlyName;
+    return deviceName;
 }
 
 DisplayInfo QueryDisplay(HMONITOR monitor)

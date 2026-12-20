@@ -1,0 +1,76 @@
+# Compila MajinStream (carpeta MajinStream/, C++ nativo) en cada cambio y deja el .exe
+# como artefacto. En cada push publica además una pre-release stream-vX.Y.Z-N con el
+# .exe, marcada como pre-release para que el actualizador de MajinGallery no la coja.
+name: MajinStream
+
+on:
+  push:
+    paths:
+      - 'MajinStream/**'
+      - '.github/workflows/majinstream.yml'
+  pull_request:
+    paths:
+      - 'MajinStream/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: MajinStream
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure
+        run: cmake -S . -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MajinStream
+          path: MajinStream/build/Release/MajinStream.exe
+
+      - name: UI screenshot
+        continue-on-error: true
+        run: |
+          $out = Join-Path $PWD "ui-screenshot.png"
+          $p = Start-Process build/Release/MajinStream.exe -ArgumentList "--screenshot=$out" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Timed out waiting for the screenshot" }
+          Get-Item $out
+
+      - name: Upload screenshot
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshot
+          path: MajinStream/ui-screenshot.png
+          if-no-files-found: ignore
+
+      - name: Version
+        id: version
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $m = Select-String -Path CMakeLists.txt -Pattern 'project\(MajinStream VERSION ([0-9.]+)'
+          $v = $m.Matches[0].Groups[1].Value
+          "tag=stream-v$v-$env:GITHUB_RUN_NUMBER" >> $env:GITHUB_OUTPUT
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Publish pre-release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: MajinStream ${{ steps.version.outputs.version }} (build ${{ github.run_number }})
+          body_path: MajinStream/docs/release-notes/v${{ steps.version.outputs.version }}.md
+          prerelease: true
+          files: MajinStream/build/Release/MajinStream.exe

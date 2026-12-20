@@ -5,13 +5,17 @@
 
 struct TonemapParams
 {
-    TonemapMode mode = TonemapMode::BT2390;
-    float sdrWhiteNits = 80.f; // Brightness that maps to SDR 100% white
-    float peakNits = 1000.f;   // Brightest value the source can contain
+    TonemapMode mode = TonemapMode::NativeSdr;
+    float sdrWhiteNits = 203.f; // Brightness that maps to SDR 100% white (the game's paper white)
+    float peakNits = 1000.f;    // Brightest value the source can contain
+    float rolloffStart = 0.5f;  // NativeSdr: fraction of white where highlight compression starts
+    bool gamutCompression = true;
+    float gamutLimits[3] = { 1.f, 1.f, 1.f }; // How far the source display's gamut reaches past BT.709
 };
 
 // Turns captured FP16 scRGB frames into an 8-bit sRGB image at the source's
 // resolution. Both the output window and the UI preview draw from that image.
+// It also measures how bright each frame is, to tell HDR content from SDR.
 class Tonemapper
 {
 public:
@@ -22,6 +26,10 @@ public:
     void Reprocess(const TonemapParams& params);
     void Clear();
 
+    // Brightest pixel (nits) of a recent frame, or a negative value if none was
+    // measured yet. Measured a few times per second, a frame or two behind.
+    float MeasuredPeakNits() const { return m_measuredPeak; }
+
     bool HasOutput() const { return m_outputSrv != nullptr; }
     ID3D11ShaderResourceView* OutputSrv() const { return m_outputSrv.get(); }
     UINT Width() const { return m_width; }
@@ -29,9 +37,11 @@ public:
 
 private:
     void EnsureTextures(DXGI_FORMAT sourceFormat, UINT width, UINT height);
+    void Measure();
 
     const Gpu* m_gpu = nullptr;
     winrt::com_ptr<ID3D11PixelShader> m_ps;
+    winrt::com_ptr<ID3D11PixelShader> m_peakPs;
     winrt::com_ptr<ID3D11Buffer> m_constants;
 
     winrt::com_ptr<ID3D11Texture2D> m_source;
@@ -40,4 +50,13 @@ private:
     winrt::com_ptr<ID3D11RenderTargetView> m_outputRtv;
     winrt::com_ptr<ID3D11ShaderResourceView> m_outputSrv;
     UINT m_width = 0, m_height = 0;
+
+    // Peak measurement: a small max-reduced copy, read back through two staging textures.
+    winrt::com_ptr<ID3D11Texture2D> m_peakTarget;
+    winrt::com_ptr<ID3D11RenderTargetView> m_peakRtv;
+    winrt::com_ptr<ID3D11Texture2D> m_peakStaging[2];
+    bool m_peakPending[2] = {};
+    int m_peakIndex = 0;
+    float m_measuredPeak = -1.f;
+    std::chrono::steady_clock::time_point m_lastMeasure{};
 };

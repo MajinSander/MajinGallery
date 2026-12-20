@@ -50,6 +50,7 @@ private:
     void DrawSources(float width, float height);
     void DrawPicture(float width);
     void DrawAudio(float width);
+    void DrawDisplays(float width);
     void DrawOptions(float width);
     void DrawHowTo(float width, float height);
 
@@ -77,8 +78,8 @@ private:
     ImFont* m_fontIcon = nullptr;
     ImFont* m_fontHeroIcon = nullptr;
 
-    int m_sourceTab = 0;   // 0 = displays, 1 = windows
-    int m_settingsTab = 0; // 0 = picture, 1 = audio, 2 = options
+    int m_sourceTab = 0;   // 0 = windows, 1 = displays
+    int m_settingsTab = 0; // 0 = picture, 1 = audio, 2 = displays, 3 = options
     bool m_showAdvanced = false;
     std::vector<AudioPassthrough::Device> m_audioDevices;
     std::vector<DisplayInfo> m_displays;

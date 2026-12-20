@@ -1,40 +1,64 @@
 #include "pch.h"
 #include "App.h"
 
+namespace
+{
+    // Everything after the executable path, as separate arguments.
+    std::vector<std::wstring> CommandLineArgs()
+    {
+        std::vector<std::wstring> args;
+        int argc = 0;
+        if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc))
+        {
+            for (int i = 1; i < argc; ++i)
+                args.emplace_back(argv[i]);
+            LocalFree(argv);
+        }
+        return args;
+    }
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd)
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     winrt::init_apartment(winrt::apartment_type::single_threaded);
 
-    // Only one copy at a time; a second launch brings the first one forward.
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"DiscordHDRHelper.SingleInstance");
+    auto args = CommandLineArgs();
+
+    // Only one copy at a time. A second launch hands its options to the first
+    // (with none, it just brings the first one forward), which is also how
+    // MajinLauncher sends commands to a running MajinStream.
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"MajinStream.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS)
     {
-        if (HWND existing = FindWindowW(L"DiscordHDRHelperPanel", nullptr))
+        if (HWND existing = FindWindowW(L"MajinStreamPanel", nullptr))
         {
-            ShowWindow(existing, IsIconic(existing) ? SW_RESTORE : SW_SHOW);
-            SetForegroundWindow(existing);
+            std::wstring line;
+            for (const auto& a : args)
+                line += L"\"" + a + L"\" ";
+            COPYDATASTRUCT data{ 0x4D53 /* 'MS' */, DWORD((line.size() + 1) * sizeof(wchar_t)), line.data() };
+            AllowSetForegroundWindow(ASFW_ANY);
+            SendMessageTimeoutW(existing, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 3000, nullptr);
         }
         return 0;
     }
 
     // Hidden option used by CI to produce a screenshot of the UI.
     std::wstring screenshotPath;
-    int argc = 0;
-    if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc))
+    constexpr std::wstring_view flag = L"--screenshot=";
+    for (const auto& a : args)
     {
-        constexpr std::wstring_view flag = L"--screenshot=";
-        for (int i = 1; i < argc; ++i)
-            if (std::wstring_view(argv[i]).starts_with(flag))
-                screenshotPath = argv[i] + flag.size();
-        LocalFree(argv);
+        if (std::wstring_view(a).starts_with(flag))
+            screenshotPath = a.substr(flag.size());
+        else if (a == L"--minimized")
+            showCmd = SW_SHOWMINNOACTIVE;
     }
 
     if (screenshotPath.empty() && !winrt::Windows::Graphics::Capture::GraphicsCaptureSession::IsSupported())
     {
-        MessageBoxW(nullptr, L"Screen capture isn't supported on this version of Windows.\n"
-                             L"Discord HDR Helper needs Windows 10 version 2004 or newer.",
-                    L"Discord HDR Helper", MB_ICONERROR);
+        MessageBoxW(nullptr, L"Esta versión de Windows no permite capturar la pantalla.\n"
+                             L"MajinStream necesita Windows 10 versión 2004 o posterior.",
+                    L"MajinStream", MB_ICONERROR);
         return 1;
     }
 
@@ -42,12 +66,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd)
     try
     {
         App app;
-        result = app.Run(instance, showCmd, screenshotPath);
+        result = app.Run(instance, showCmd, screenshotPath, args);
     }
     catch (winrt::hresult_error const& e)
     {
-        std::wstring message = L"Discord HDR Helper hit an error and has to close:\n\n" + std::wstring(e.message());
-        MessageBoxW(nullptr, message.c_str(), L"Discord HDR Helper", MB_ICONERROR);
+        std::wstring message = L"MajinStream ha tenido un error y tiene que cerrarse:\n\n" + std::wstring(e.message());
+        MessageBoxW(nullptr, message.c_str(), L"MajinStream", MB_ICONERROR);
     }
 
     if (mutex)
