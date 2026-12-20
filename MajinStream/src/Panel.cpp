@@ -1275,9 +1275,9 @@ void Panel::DrawOptions(float width)
     if (s.autoCapture)
     {
         ImGui::PushFont(m_fontSmall);
-        std::string last = s.lastGameExe.empty() ? "Aún ninguno: elige una vez la ventana del juego."
+        std::string lastGame = s.lastGameExe.empty() ? "Aún ninguno: elige una vez la ventana del juego."
                                                  : "Último juego: " + Utf8(s.lastGameExe);
-        MutedText(last.c_str());
+        MutedText(lastGame.c_str());
         ImGui::PopFont();
     }
     changed |= Toggle("Salida en la pantalla HDR", &s.outputOnHdrDisplay);
