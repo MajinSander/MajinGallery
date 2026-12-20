@@ -1,0 +1,52 @@
+#pragma once
+#include "pch.h"
+#include "Gpu.h"
+#include "Tonemapper.h"
+
+// The borderless window Discord shares. It only ever shows the tonemapped
+// picture (or black), so nothing else leaks into the stream.
+class OutputWindow
+{
+public:
+    static constexpr wchar_t kTitle[] = L"Discord HDR Helper Output";
+
+    void Create(HINSTANCE instance, const Gpu& gpu, std::function<void()> onRightClick);
+    HWND Hwnd() const { return m_hwnd; }
+
+    void Present(const Tonemapper& tonemapper);
+    void SetInBackground(bool inBackground);
+    // Linear factor the picture is dimmed by (the Stream brightness setting).
+    // 1 leaves it unchanged.
+    void SetLevel(float scale) { m_whiteScale = std::clamp(scale, 0.01f, 1.f); }
+    void SetVisible(bool visible);
+    bool Visible() const { return m_hwnd && IsWindowVisible(m_hwnd); }
+    // Makes the window exactly the source's resolution, even if that's larger than
+    // the screen. Discord records the window at its size, so anything smaller loses detail.
+    void SizeToSource(UINT width, UINT height);
+
+private:
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
+    LRESULT HandleMessage(UINT msg, WPARAM wp, LPARAM lp);
+    // Matches the composition surface to the window's client area.
+    void Resize();
+    void DrawIdle();
+
+    HWND m_hwnd = nullptr;
+    const Gpu* m_gpu = nullptr;
+    std::function<void()> m_onRightClick;
+    bool m_inBackground = true;
+
+    winrt::com_ptr<IDCompositionDevice> m_dcomp;
+    winrt::com_ptr<IDCompositionTarget> m_dcompTarget;
+    winrt::com_ptr<IDCompositionVisual> m_visual;
+    winrt::com_ptr<IDCompositionSurface> m_surface;
+    winrt::com_ptr<ID3D11PixelShader> m_blitPS;
+    winrt::com_ptr<ID3D11Buffer> m_params;
+    float m_whiteScale = 1.f;
+    UINT m_width = 0, m_height = 0; // Surface size
+    UINT m_sourceWidth = 0, m_sourceHeight = 0; // 0 while idle
+    UINT m_sizedWidth = 0, m_sizedHeight = 0;   // Source size the window was last fitted to
+
+    winrt::com_ptr<ID2D1Factory1> m_d2dFactory;
+    winrt::com_ptr<IDWriteFactory> m_dwrite;
+};
