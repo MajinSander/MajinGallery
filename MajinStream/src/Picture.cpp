@@ -39,7 +39,11 @@ TonemapParams PictureParams(const Settings& settings, const DisplayInfo& display
     p.sdrWhiteNits = PictureWhite(settings, display, contentIsHdr);
     p.peakNits = PicturePeak(settings, display, contentIsHdr);
     p.rolloffStart = settings.rolloffStart / 100.f;
-    p.gamutCompression = settings.gamutCompression;
+    p.vividness = settings.vividness / 100.f;
+    // SDR content already fits in sRGB and in 8 bits: any of these would only
+    // move it away from the game's own picture.
+    p.gamutCompression = settings.gamutCompression && contentIsHdr;
+    p.dither = contentIsHdr;
     GamutLimits(display.edid, p.gamutLimits);
     return p;
 }

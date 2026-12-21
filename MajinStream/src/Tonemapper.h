@@ -8,7 +8,9 @@ struct TonemapParams
     TonemapMode mode = TonemapMode::NativeSdr;
     float sdrWhiteNits = 203.f; // Brightness that maps to SDR 100% white (the game's paper white)
     float peakNits = 1000.f;    // Brightest value the source can contain
-    float rolloffStart = 0.5f;  // NativeSdr: fraction of white where highlight compression starts
+    float rolloffStart = 0.7f;  // NativeSdr: fraction of white where highlight compression starts
+    float vividness = 1.f;      // Saturation; 1 keeps the source's
+    bool dither = false;        // Smooths HDR gradients on their way to 8 bits
     bool gamutCompression = true;
     float gamutLimits[3] = { 1.f, 1.f, 1.f }; // How far the source display's gamut reaches past BT.709
 };
@@ -21,6 +23,8 @@ class Tonemapper
 public:
     void Init(const Gpu& gpu);
 
+    // Reads the frame directly, without copying it: its contents have to stay
+    // valid until the next call to Process or Clear.
     void Process(ID3D11Texture2D* frame, UINT contentWidth, UINT contentHeight, const TonemapParams& params);
     // Re-run the tonemap on the last frame, e.g. after a settings change.
     void Reprocess(const TonemapParams& params);
@@ -36,7 +40,7 @@ public:
     UINT Height() const { return m_height; }
 
 private:
-    void EnsureTextures(DXGI_FORMAT sourceFormat, UINT width, UINT height);
+    void EnsureOutput(UINT width, UINT height);
     void Measure();
 
     const Gpu* m_gpu = nullptr;
@@ -44,7 +48,6 @@ private:
     winrt::com_ptr<ID3D11PixelShader> m_peakPs;
     winrt::com_ptr<ID3D11Buffer> m_constants;
 
-    winrt::com_ptr<ID3D11Texture2D> m_source;
     winrt::com_ptr<ID3D11ShaderResourceView> m_sourceSrv;
     winrt::com_ptr<ID3D11Texture2D> m_output;
     winrt::com_ptr<ID3D11RenderTargetView> m_outputRtv;

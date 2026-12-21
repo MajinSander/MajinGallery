@@ -18,7 +18,9 @@ public:
     Capture(const Capture&) = delete;
     Capture& operator=(const Capture&) = delete;
 
-    // Returns the newest pending frame (dropping older ones), or nullptr.
+    // Returns the newest pending frame (dropping older ones), or nullptr. The
+    // frame stays valid until a newer one is returned, so it can be drawn
+    // without copying it first. Don't close it.
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame TryGetLatestFrame();
 
     void SetCaptureCursor(bool enabled);
@@ -33,6 +35,7 @@ private:
     winrt::Windows::Graphics::Capture::GraphicsCaptureItem m_item{ nullptr };
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool m_pool{ nullptr };
     winrt::Windows::Graphics::Capture::GraphicsCaptureSession m_session{ nullptr };
+    winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame m_held{ nullptr };
     winrt::Windows::Graphics::SizeInt32 m_lastSize{};
     winrt::event_token m_frameToken{};
     winrt::event_token m_closedToken{};

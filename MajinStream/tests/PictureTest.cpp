@@ -209,6 +209,17 @@ namespace
         Check(worst < 0.1, "levels between two 8-bit steps are dithered", "worst difference " + std::to_string(worst));
     }
 
+    void VividnessAddsColor(const Gpu& gpu)
+    {
+        Settings settings;
+        auto normal = Average(gpu, { 100.f, 60.f, 40.f }, PictureParams(settings, HdrMonitor(), true));
+        settings.vividness = 130;
+        auto vivid = Average(gpu, { 100.f, 60.f, 40.f }, PictureParams(settings, HdrMonitor(), true));
+        auto grey = Average(gpu, { 60.f, 60.f, 60.f }, PictureParams(settings, HdrMonitor(), true));
+        Check(vivid[0] - vivid[2] > normal[0] - normal[2] + 10, "Viveza above 100% saturates colours");
+        Check(std::abs(grey[0] - grey[2]) < 0.1, "Viveza leaves greys neutral");
+    }
+
     // Capture surfaces can be bigger than the window they show after a resize.
     void PaddingIsIgnored(const Gpu& gpu)
     {
@@ -282,6 +293,7 @@ int main()
         HdrColorsStayVivid(gpu);
         HdrHueKeptPastPeak(gpu);
         HdrGradientsAreSmooth(gpu);
+        VividnessAddsColor(gpu);
         PaddingIsIgnored(gpu);
         SettingsApplyWithoutANewFrame(gpu);
         OldDefaultsAreUpgraded();

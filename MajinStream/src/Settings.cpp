@@ -3,6 +3,7 @@
 namespace
 {
     constexpr wchar_t kSection[] = L"Picture";
+    constexpr int kVersion = 2; // 2: MajinStream 1.2, highlights start to compress at 70% instead of 50%
     constexpr wchar_t kStreamSection[] = L"Stream";
     constexpr wchar_t kAudioSection[] = L"Audio";
     constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -55,7 +56,10 @@ void Settings::Load(std::wstring path)
     mode = static_cast<TonemapMode>(ReadInt(path, kSection, L"Mode", 0, 0, 3));
     sdrWhiteNits = ReadInt(path, kSection, L"SdrWhiteNits", 0, 0, 1000);
     peakNits = ReadInt(path, kSection, L"PeakNits", 0, 0, 10000);
-    rolloffStart = ReadInt(path, kSection, L"RolloffStart", 50, 10, 95);
+    rolloffStart = ReadInt(path, kSection, L"RolloffStart", Settings{}.rolloffStart, 10, 95);
+    if (rolloffStart == 50 && ReadInt(path, kSection, L"Version", 1, 1, kVersion) < 2)
+        rolloffStart = Settings{}.rolloffStart; // The old default, not a choice
+    vividness = ReadInt(path, kSection, L"Vividness", 100, 50, 150);
     gamutCompression = ReadBool(path, kSection, L"GamutCompression", true);
     streamLevel = ReadInt(path, kSection, L"StreamBrightness", 100, 10, 100);
     captureCursor = ReadBool(path, kStreamSection, L"CaptureCursor", true);
@@ -63,8 +67,6 @@ void Settings::Load(std::wstring path)
     outputOnHdrDisplay = ReadBool(path, kStreamSection, L"OutputOnHdrDisplay", true);
     hidePanelFromCapture = ReadBool(path, kStreamSection, L"HidePanelFromCapture", true);
     useGameName = ReadBool(path, kStreamSection, L"UseGameName", true);
-    autoCapture = ReadBool(path, kStreamSection, L"AutoCapture", true);
-    lastGameExe = ReadString(path, kStreamSection, L"LastGame");
     audioEnabled = ReadBool(path, kAudioSection, L"Enabled", true);
     audioMode = ReadInt(path, kAudioSection, L"Mode", 0, 0, 1);
     audioDevice = ReadString(path, kAudioSection, L"Device");
@@ -76,10 +78,12 @@ void Settings::Save(std::wstring path) const
         path = DefaultPath();
     if (path.empty())
         return;
+    Write(path, kSection, L"Version", kVersion);
     Write(path, kSection, L"Mode", static_cast<int>(mode));
     Write(path, kSection, L"SdrWhiteNits", sdrWhiteNits);
     Write(path, kSection, L"PeakNits", peakNits);
     Write(path, kSection, L"RolloffStart", rolloffStart);
+    Write(path, kSection, L"Vividness", vividness);
     Write(path, kSection, L"GamutCompression", gamutCompression);
     Write(path, kSection, L"StreamBrightness", streamLevel);
     Write(path, kStreamSection, L"CaptureCursor", captureCursor);
@@ -87,8 +91,6 @@ void Settings::Save(std::wstring path) const
     Write(path, kStreamSection, L"OutputOnHdrDisplay", outputOnHdrDisplay);
     Write(path, kStreamSection, L"HidePanelFromCapture", hidePanelFromCapture);
     Write(path, kStreamSection, L"UseGameName", useGameName);
-    Write(path, kStreamSection, L"AutoCapture", autoCapture);
-    WritePrivateProfileStringW(kStreamSection, L"LastGame", lastGameExe.c_str(), path.c_str());
     Write(path, kAudioSection, L"Enabled", audioEnabled);
     Write(path, kAudioSection, L"Mode", audioMode);
     WritePrivateProfileStringW(kAudioSection, L"Device", audioDevice.c_str(), path.c_str());
