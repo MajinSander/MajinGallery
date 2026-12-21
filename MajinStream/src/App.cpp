@@ -421,6 +421,9 @@ int App::Run(HINSTANCE instance, int showCmd, const std::wstring& screenshotPath
             DispatchMessageW(&msg);
         }
 
+        if (auto commands = std::exchange(m_queuedCommands, {}); !commands.empty())
+            HandleCommands(commands);
+
         // Checked on every pass: the wait below resets the event when a frame
         // wakes it, so the event alone can't tell whether one is pending.
         ProcessFrame();

@@ -27,9 +27,9 @@ function Measure-Stream($name) {
   $fps = @()
   foreach ($i in 1..4) {
     Start-Process $Exe -ArgumentList '--status' -Wait # Writes the status now
+    Start-Sleep 1
     $s = Get-Content $statusPath -Raw | ConvertFrom-Json
     $fps += $s.fps
-    Start-Sleep 1
   }
   $low = ($fps | Measure-Object -Minimum).Minimum
   if ($s.capturing -and $low -ge 15) { "PASS ${name}: fps $($fps -join ', ')" }
@@ -40,9 +40,9 @@ Remove-Item $statusPath -ErrorAction SilentlyContinue
 $app = Start-Process $Exe -ArgumentList '--minimized' -PassThru
 try {
   # The window can take a while to open on a cold machine: ask until it's captured.
-  foreach ($i in 1..20) {
-    Start-Sleep 1
+  foreach ($i in 1..15) {
     Start-Process $Exe -ArgumentList '--game=pwsh.exe' -Wait
+    Start-Sleep 1
     if ((Test-Path $statusPath) -and (Get-Content $statusPath -Raw | ConvertFrom-Json).capturing) { break }
   }
   Measure-Stream 'panel minimized'

@@ -656,6 +656,8 @@ DWORD Panel::Update()
     if (elapsed < interval)
         return interval - DWORD(elapsed);
     m_lastRender = now;
+    if (std::exchange(m_refreshPending, false))
+        RefreshSources();
     if (screenshot || !Covered())
         Render();
     return interval;
@@ -1465,11 +1467,11 @@ LRESULT Panel::HandleMessage(UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_ACTIVATE:
         // Coming back to the panel to pick a game: show what's open now.
-        if (m_imguiReady && LOWORD(wp) != WA_INACTIVE && !m_app.Capturing())
-            RefreshSources();
+        if (LOWORD(wp) != WA_INACTIVE && !m_app.Capturing())
+            m_refreshPending = true;
         break;
     case WM_DISPLAYCHANGE:
-        RefreshSources();
+        m_refreshPending = true;
         m_app.RefreshDisplayInfo();
         return 0;
     case WM_APP_SOURCE_CLOSED:
@@ -1496,7 +1498,7 @@ LRESULT Panel::HandleMessage(UINT msg, WPARAM wp, LPARAM lp)
         if (args.empty())
             BringToFront();
         else
-            m_app.HandleCommands(args); // Between frames, so changing the source is safe here
+            m_app.QueueCommands(std::move(args));
         return TRUE;
     }
     case WM_PAINT:
