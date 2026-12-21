@@ -61,7 +61,7 @@ void App::RefreshDisplayInfo()
     UpdateOutputLevel();
 
     float oldWhite = EffectiveWhite(), oldPeak = EffectivePeak();
-    m_display = m_card ? CardDisplay(EnumerateDisplays(), m_card->Hdr()) : QueryDisplay(monitor);
+    m_display = m_card ? CardDisplay(EnumerateDisplays(), m_contentIsHdr) : QueryDisplay(monitor);
 
     // The Windows "SDR content brightness" slider may have moved.
     if (oldWhite != EffectiveWhite() || oldPeak != EffectivePeak())
@@ -133,6 +133,7 @@ void App::BeginStream(UINT width, UINT height)
 {
     m_lastError.clear();
     m_contentIsHdr = m_card && m_card->Hdr();
+    m_cardWatch = {};
     m_framesThisSecond = 0;
     m_fps = 0.f;
     m_fpsWindowStart = steady_clock::now();
@@ -348,11 +349,11 @@ void App::WriteStatus()
     char buf[2048];
     snprintf(buf, sizeof(buf),
              "{\"capturing\":%s,\"source\":\"%s\",\"exe\":\"%s\",\"streamTitle\":\"%s\",\"hdrContent\":%s,"
-             "\"whiteNits\":%.0f,\"peakNits\":%.0f,\"measuredPeakNits\":%.0f,\"fps\":%.0f,\"error\":\"%s\",\"pid\":%lu}",
+             "\"whiteNits\":%.0f,\"peakNits\":%.0f,\"measuredPeakNits\":%.0f,\"fps\":%.0f,\"cardConvertsHdr\":%s,\"fullRange\":%s,\"error\":\"%s\",\"pid\":%lu}",
              Capturing() ? "true" : "false", escape(m_sourceName).c_str(), escape(m_sourceExe).c_str(),
              escape(m_streamTitle).c_str(), m_contentIsHdr ? "true" : "false", EffectiveWhite(), EffectivePeak(),
              std::max(m_tonemapper.MeasuredPeakNits(), 0.f), m_fps,
-             escape(m_lastError).c_str(), GetCurrentProcessId());
+             CardConvertsHdr() ? "true" : "false", m_card && m_cardWatch.FullRange() ? "true" : "false", escape(m_lastError).c_str(), GetCurrentProcessId());
     if (buf == m_lastStatus)
         return;
     m_lastStatus = buf;
@@ -384,13 +385,19 @@ void App::ProcessFrame()
         if (m_card)
         {
             const CardFrame* card = m_card->TakeFrame();
-            ID3D11Texture2D* picture = card ? m_cardConverter.Convert(*card) : nullptr;
+            if (!card)
+                return;
+            m_cardWatch.Look(*card, duration<double>(steady_clock::now().time_since_epoch()).count());
+            // What the user picked by hand is never second-guessed.
+            const bool hdr = card->hdr && !(settings.cardSignal == int(CardSignal::Auto) && m_cardWatch.LooksSdr());
+            ID3D11Texture2D* picture = m_cardConverter.Convert(*card, hdr, m_cardWatch.FullRange());
             if (!picture)
                 return;
-            if (card->hdr != m_contentIsHdr)
+            if (hdr != m_contentIsHdr)
             {
-                m_contentIsHdr = card->hdr; // The console switched
+                m_contentIsHdr = hdr;
                 RefreshDisplayInfo();
+                WriteStatus();
             }
             m_tonemapper.Process(picture, card->width, card->height, Params());
             m_output.Present(m_tonemapper);

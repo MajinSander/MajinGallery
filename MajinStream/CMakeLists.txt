@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MajinStream VERSION 1.3.2 LANGUAGES CXX RC)
+project(MajinStream VERSION 1.3.3 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "MajinStream uses C++/WinRT and needs the MSVC toolchain (Visual Studio 2022 or newer).")

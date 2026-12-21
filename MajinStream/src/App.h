@@ -56,6 +56,8 @@ public:
     void OnCardEvent();
     // The card being streamed, or null.
     const CardCapture* Card() const { return m_card.get(); }
+    // The card is turning the console's HDR into SDR by itself.
+    bool CardConvertsHdr() const { return m_card && m_card->Hdr() && !m_contentIsHdr; }
     const CardDevice& SourceCard() const { return m_cardDevice; }
     void StopCapture(const std::wstring& error = {});
     void OnSourceClosed();
@@ -110,6 +112,7 @@ private:
     std::vector<std::wstring> m_queuedCommands;
     bool m_demo = false;
     bool m_contentIsHdr = false;
+    CardWatch m_cardWatch;
     std::wstring m_sourceExe;
     std::wstring m_streamTitle;
     std::string m_lastStatus;

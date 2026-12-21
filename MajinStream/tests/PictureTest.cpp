@@ -320,7 +320,7 @@ namespace
         return f;
     }
 
-    std::vector<Codes> StreamCard(const Gpu& gpu, const CardFrame& frame)
+    std::vector<Codes> StreamCard(const Gpu& gpu, const CardFrame& frame, bool fullRange = false)
     {
         CardConverter converter;
         converter.Init(gpu);
@@ -328,7 +328,7 @@ namespace
         tonemapper.Init(gpu);
         // The same monitor data as for a PC game.
         auto display = frame.hdr ? CardDisplay({ HdrMonitor() }, true) : CardDisplay({ HdrMonitor() }, false);
-        tonemapper.Process(converter.Convert(frame), frame.width, frame.height, PictureParams(Settings{}, display, frame.hdr));
+        tonemapper.Process(converter.Convert(frame, frame.hdr, fullRange), frame.width, frame.height, PictureParams(Settings{}, display, frame.hdr));
         auto all = Output(gpu, tonemapper);
         std::vector<Codes> centers;
         for (UINT x = 8; x < frame.width; x += 16)
@@ -378,6 +378,46 @@ namespace
                 for (int c = 0; c < 3; ++c)
                     worst = std::max(worst, std::abs(out[i][c] - colors[i][c]));
             Check(worst <= 2, format == CardFormat::NV12 ? "a console's SDR is unchanged (NV12)" : "a console's SDR is unchanged (YUY2)", std::to_string(worst));
+        }
+    }
+
+    // An Elgato card with its own HDR conversion on: SDR inside the HDR format.
+    void ConvertedHdrIsNoticed(const Gpu& gpu)
+    {
+        std::vector<Codes> colors = { { 0, 0, 0 }, { 60, 60, 60 }, { 128, 128, 128 }, { 255, 255, 255 }, { 200, 40, 40 }, { 40, 180, 60 }, { 50, 60, 220 } };
+        std::vector<std::array<int, 3>> limited, full;
+        for (const auto& c : colors)
+        {
+            auto v = ToSdrVideo(c);
+            limited.push_back({ v[0] * 4, v[1] * 4, v[2] * 4 });
+            auto wide = [](int code, float from, float mid, float range) { return int(std::lround((code - from) / range * 1023.f + mid)); };
+            full.push_back({ wide(v[0], 16.f, 0.f, 219.f), wide(v[1], 128.f, 512.f, 224.f), wide(v[2], 128.f, 512.f, 224.f) });
+        }
+        auto watch = [](CardFrame frame, double seconds) {
+            frame.hdr = true;
+            CardWatch w;
+            for (double t = 0.0; t <= seconds; t += 1.0 / 60.0)
+                w.Look(frame, t);
+            return w;
+        };
+        auto frame = CardPicture(CardFormat::P010, limited);
+        Check(watch(frame, 3.0).LooksSdr() && !watch(frame, 3.0).FullRange(), "SDR inside the HDR format is noticed");
+        Check(!watch(frame, 0.5).LooksSdr(), "a brief flash is not taken for SDR");
+        Check(watch(CardPicture(CardFormat::P010, full), 3.0).FullRange(), "full range is noticed");
+        std::vector<std::array<int, 3>> game;
+        for (float nits : { 0.f, 5.f, 100.f, 203.f, 1000.f, 4000.f })
+            game.push_back(ToHdr10({ nits, nits, nits }));
+        auto hdr = watch(CardPicture(CardFormat::P010, game), 30.0);
+        Check(!hdr.LooksSdr() && !hdr.FullRange(), "a real HDR picture is left alone");
+
+        for (bool wide : { false, true })
+        {
+            auto out = StreamCard(gpu, CardPicture(CardFormat::P010, wide ? full : limited), wide);
+            int worst = 0;
+            for (size_t i = 0; i < colors.size(); ++i)
+                for (int c = 0; c < 3; ++c)
+                    worst = std::max(worst, std::abs(out[i][c] - colors[i][c]));
+            Check(worst <= 2, wide ? "SDR in the HDR format keeps its colours (full range)" : "SDR in the HDR format keeps its colours", std::to_string(worst));
         }
     }
 
@@ -433,6 +473,7 @@ int main()
         SettingsApplyWithoutANewFrame(gpu);
         ConsoleHdrMatchesPcHdr(gpu);
         ConsoleSdrIsUnchanged(gpu);
+        ConvertedHdrIsNoticed(gpu);
         CardModesArePicked();
         OldDefaultsAreUpgraded();
     }
