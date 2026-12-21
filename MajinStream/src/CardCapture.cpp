@@ -565,8 +565,8 @@ struct CardCapture::Impl
         for (auto& pin : OutputPins(source.get()))
         {
             auto config = pin.try_as<IAMStreamConfig>();
-            Note("output pin: %s, video %s", config ? "configurable" : "fixed", Offers(pin.get(), MEDIATYPE_Video) ? "yes" : "no");
-            if (!config || !Offers(pin.get(), MEDIATYPE_Video))
+            Note("output pin: %s", config ? "configurable" : "fixed");
+            if (!config)
                 continue;
 
             VideoType current;
