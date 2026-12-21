@@ -127,18 +127,6 @@ jobs:
           path: MajinStream/ui-screenshot.png
           if-no-files-found: ignore
 
-      - name: Virtual camera
-        timeout-minutes: 5
-        run: |
-          choco install obs-studio.install -y --no-progress | Select-Object -Last 3
-          $dlls = Get-ChildItem "$env:ProgramFiles\obs-studio" -Recurse -Filter 'obs-virtualcam-module*.dll'
-          if (-not $dlls) { throw "No virtual camera found" }
-          foreach ($dll in $dlls) {
-            $sys = if ($dll.Name -match '32') { "$env:SystemRoot\SysWOW64" } else { "$env:SystemRoot\System32" }
-            $p = Start-Process "$sys\regsvr32.exe" -ArgumentList '/s', "`"$($dll.FullName)`"" -Wait -PassThru
-            "$($dll.FullName): $($p.ExitCode)"
-          }
-
       - name: Capture test
         timeout-minutes: 3
         run: ./tests/CaptureSmoke.ps1 -Exe build/Release/MajinStream.exe
