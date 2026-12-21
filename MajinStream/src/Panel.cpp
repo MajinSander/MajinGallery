@@ -749,12 +749,13 @@ void Panel::Render()
     ctx->CopyResource(m_staging[m_stagingIndex].get(), m_target.get());
     // Nothing presents through this context, so while idle only this sends the
     // work to the GPU. Without it the copy never finishes and the panel stays blank.
+    ctx->Flush();
     m_stagingFilled[m_stagingIndex] = true;
     m_stagingIndex ^= 1;
     ID3D11Texture2D* ready = m_staging[m_stagingIndex].get();
     D3D11_MAPPED_SUBRESOURCE mapped{};
     // After several skips in a row it does wait: the panel must always appear.
-    const UINT mapFlags = D3D11_MAP_FLAG_DO_NOT_WAIT;
+    const UINT mapFlags = m_skippedReads < 5 ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0;
     ++m_skippedReads;
     if (m_stagingFilled[m_stagingIndex] && ctx->Map(ready, 0, D3D11_MAP_READ, mapFlags, &mapped) == S_OK)
     {
