@@ -52,6 +52,8 @@ try {
     Start-Process $Exe -ArgumentList "`"--card=$Card`"" -Wait
     Measure-Stream 'capture card'
     if ($s.source -ne $Card) { $failures++; "FAIL the card is not the source: $($s.source)" }
+    if ($s.hdrContent -and [Math]::Abs($s.measuredPeakNits - 600) -lt 15) { "PASS the card's HDR brightness is read: $($s.measuredPeakNits) nits" }
+    else { $failures++; "FAIL the card's HDR brightness: hdr=$($s.hdrContent) peak=$($s.measuredPeakNits)" }
     Get-Content (Join-Path $env:APPDATA 'MajinStream\capturadora.txt') -ErrorAction SilentlyContinue
   }
   Start-Process $Exe -ArgumentList '--quit' -Wait
