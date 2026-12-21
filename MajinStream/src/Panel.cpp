@@ -660,7 +660,8 @@ DWORD Panel::Update()
     m_lastRender = now;
     if (std::exchange(m_refreshPending, false))
         RefreshSources();
-    if (screenshot || !Covered())
+    // Never skipped while in use: some overlays look opaque but are see-through.
+    if (screenshot || interval == 16u || !Covered())
         Render();
     return interval;
 }
@@ -833,6 +834,32 @@ void Panel::DrawHeader()
     ImGui::SetCursorScreenPos(ImVec2(pos.x, pos.y + h + S(20)));
 }
 
+// What Transmitir would start: the selection on the open tab, if it's still
+// there and isn't being streamed already.
+std::function<void()> Panel::SelectedSource()
+{
+    std::function<void()> play;
+    if (m_sourceTab == 2)
+    {
+        for (const CardDevice& c : m_cards)
+            if (c.path == m_selectedCard && !(m_app.Card() && m_app.SourceCard().path == c.path))
+                play = [this, c] { m_app.CaptureCard(c); };
+    }
+    else if (m_sourceTab == 1)
+    {
+        for (const DisplayInfo& d : m_displays)
+            if (d.monitor == m_selectedDisplay && !(m_app.Capturing() && m_app.SourceMonitor() == d.monitor))
+                play = [this, d] { m_app.CaptureMonitor(d); };
+    }
+    else
+    {
+        for (const WindowEntry& w : m_windows)
+            if (w.hwnd == m_selectedWindow && !(m_app.Capturing() && m_app.SourceWindow() == w.hwnd))
+                play = [this, hwnd = w.hwnd, title = w.title] { m_app.CaptureWindow(hwnd, title); };
+    }
+    return play;
+}
+
 void Panel::DrawPreview(float width, float height)
 {
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -873,12 +900,14 @@ void Panel::DrawPreview(float width, float height)
         ImVec2 ts = m_fontSemibold->CalcTextSizeA(m_fontSemibold->FontSize, FLT_MAX, 0.f, title);
         dl->AddText(m_fontSemibold, m_fontSemibold->FontSize, ImVec2(pos.x + (width - ts.x) * 0.5f, cy + S(34)), Rgb(kText), title);
 
-        std::string sub = m_app.LastError().empty() ? "Elige abajo el juego y pulsa Transmitir."
-                                                    : Utf8(m_app.LastError());
+        const bool ready = m_app.LastError().empty() && SelectedSource();
+        std::string sub = !m_app.LastError().empty() ? Utf8(m_app.LastError())
+                          : ready                    ? "Ya has elegido. Ahora pulsa Transmitir para empezar."
+                                                     : "Elige abajo qué transmitir y pulsa Transmitir, o haz doble clic.";
         float wrap = width - S(80);
         ImVec2 ss = m_fontSmall->CalcTextSizeA(m_fontSmall->FontSize, FLT_MAX, wrap, sub.c_str());
         dl->AddText(m_fontSmall, m_fontSmall->FontSize, ImVec2(pos.x + (width - ss.x) * 0.5f, cy + S(58)),
-                    m_app.LastError().empty() ? Rgb(kMuted) : Rgb(0xF0B232), sub.c_str(), nullptr, wrap);
+                    ready ? Rgb(kText) : m_app.LastError().empty() ? Rgb(kMuted) : Rgb(0xF0B232), sub.c_str(), nullptr, wrap);
     }
 
     ImGui::Dummy(ImVec2(width, height));
@@ -897,27 +926,7 @@ void Panel::DrawSources(float width, float height)
     ImGui::SetCursorPosY(rowStart.y + (ImGui::GetFrameHeight() - ImGui::GetTextLineHeight()) * 0.5f);
     SectionTitle(m_fontSemibold, ICON_DISPLAY, "Fuente");
 
-    // What the button would stream: the selection on the open tab, if it's still
-    // there and isn't being streamed already.
-    std::function<void()> play;
-    if (m_sourceTab == 2)
-    {
-        for (const CardDevice& c : m_cards)
-            if (c.path == m_selectedCard && !(m_app.Card() && m_app.SourceCard().path == c.path))
-                play = [this, c] { m_app.CaptureCard(c); };
-    }
-    else if (m_sourceTab == 1)
-    {
-        for (const DisplayInfo& d : m_displays)
-            if (d.monitor == m_selectedDisplay && !(m_app.Capturing() && m_app.SourceMonitor() == d.monitor))
-                play = [this, d] { m_app.CaptureMonitor(d); };
-    }
-    else
-    {
-        for (const WindowEntry& w : m_windows)
-            if (w.hwnd == m_selectedWindow && !(m_app.Capturing() && m_app.SourceWindow() == w.hwnd))
-                play = [this, hwnd = w.hwnd, title = w.title] { m_app.CaptureWindow(hwnd, title); };
-    }
+    const std::function<void()> play = SelectedSource();
 
     // Right side of the header: tabs, refresh, stream, stop.
     float btnH = ImGui::GetFrameHeight();
@@ -966,6 +975,10 @@ void Panel::DrawSources(float width, float height)
     ImGui::PopStyleColor();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, S(4)));
 
+    auto startIfDoubleClicked = [this] {
+        if (ImGui::GetIO().MouseClickedLastCount[0] == 2)
+            m_pendingAction = SelectedSource();
+    };
     if (m_sourceTab == 2)
     {
         if (m_cards.empty())
@@ -980,7 +993,10 @@ void Panel::DrawSources(float width, float height)
                          m_app.Card()->Mode().height, m_app.Card()->Mode().fps, m_app.Card()->Hdr() ? "HDR" : "SDR");
             ImGui::PushID(int(i));
             if (SourceRow("##card", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_VIDEO, Utf8(c.name), detail, m_selectedCard == c.path))
+            {
                 m_selectedCard = c.path;
+                startIfDoubleClicked();
+            }
             ImGui::PopID();
         }
     }
@@ -1003,7 +1019,10 @@ void Panel::DrawSources(float width, float height)
             bool active = m_selectedDisplay == d.monitor;
             ImGui::PushID(int(i));
             if (SourceRow("##display", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_DISPLAY, title, detail, active))
+            {
                 m_selectedDisplay = d.monitor;
+                startIfDoubleClicked();
+            }
             ImGui::PopID();
         }
     }
@@ -1020,7 +1039,10 @@ void Panel::DrawSources(float width, float height)
                 detail += "  \xC2\xB7  en directo";
             ImGui::PushID(int(i));
             if (SourceRow("##window", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_WINDOW, w.titleUtf8, detail, active))
+            {
                 m_selectedWindow = w.hwnd;
+                startIfDoubleClicked();
+            }
             ImGui::PopID();
         }
     }

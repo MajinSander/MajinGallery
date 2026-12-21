@@ -55,6 +55,7 @@ private:
     bool Covered() const;
 
     void DrawHeader();
+    std::function<void()> SelectedSource();
     void DrawPreview(float width, float height);
     void DrawSources(float width, float height);
     void DrawCardOptions();
