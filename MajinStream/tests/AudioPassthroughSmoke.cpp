@@ -87,6 +87,8 @@ namespace
         while (GetTickCount64() - started < duration)
         {
             const auto status = audio.GetStatus();
+            if (!status.error.empty() && !refused)
+                std::cout << "relay: " << winrt::to_string(status.error) << std::endl;
             refused |= !status.error.empty();
             peak = std::max(peak, status.level);
             Sleep(20);
@@ -145,6 +147,42 @@ namespace
         return code;
     }
 
+    // Roles and sessions of every output, to make sense of a failure on CI.
+    void PrintOutputs()
+    {
+        auto enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
+        for (const auto& d : AudioPassthrough::EnumerateOutputDevices())
+        {
+            std::cout << "OUTPUT " << winrt::to_string(d.name) << " muted=" << Muted(d.id) << " roles:";
+            for (ERole role : { eConsole, eMultimedia, eCommunications })
+            {
+                winrt::com_ptr<IMMDevice> device;
+                LPWSTR id = nullptr;
+                if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, role, device.put())) &&
+                    SUCCEEDED(device->GetId(&id)) && d.id == id)
+                    std::cout << ' ' << int(role);
+                CoTaskMemFree(id);
+            }
+            winrt::com_ptr<IAudioSessionManager2> manager;
+            winrt::com_ptr<IAudioSessionEnumerator> sessions;
+            winrt::check_hresult(Device(d.id)->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, manager.put_void()));
+            winrt::check_hresult(manager->GetSessionEnumerator(sessions.put()));
+            int count = 0;
+            sessions->GetCount(&count);
+            for (int i = 0; i < count; ++i)
+            {
+                winrt::com_ptr<IAudioSessionControl> control;
+                winrt::check_hresult(sessions->GetSession(i, control.put()));
+                DWORD pid = 0;
+                AudioSessionState state = AudioSessionStateExpired;
+                control->GetState(&state);
+                control.as<IAudioSessionControl2>()->GetProcessId(&pid);
+                std::cout << " [" << winrt::to_string(ExeName(pid)) << " pid " << pid << " state " << int(state) << "]";
+            }
+            std::cout << std::endl;
+        }
+    }
+
     int g_failures = 0;
     void Expect(bool ok, const char* what)
     {
@@ -200,6 +238,7 @@ int wmain(int argc, wchar_t** argv)
             (device.isDefault ? listening : silent) = device.id;
         if (listening.empty() || silent.empty())
             throw winrt::hresult_error(E_FAIL, L"The test needs a default output and another one");
+        PrintOutputs();
         EndpointVolume(silent)->SetMute(FALSE, nullptr);
 
         Child source(L"--source");
