@@ -56,6 +56,9 @@ public:
     // Command-line options, from this launch or forwarded by a second launch
     // (MajinGallery can drive MajinStream this way). See README for the list.
     void HandleCommands(const std::vector<std::wstring>& args);
+    // Same, from inside a message another process sent: Windows refuses to start
+    // a capture there, so the main loop runs them right after.
+    void QueueCommands(std::vector<std::wstring> args) { m_queuedCommands = std::move(args); }
 
     // Call after changing `settings`: saves them and applies them right away.
     void ApplySettings();
@@ -92,6 +95,7 @@ private:
     std::wstring m_lastError;
     DisplayInfo m_display;
     bool m_settingsDirty = false;
+    std::vector<std::wstring> m_queuedCommands;
     bool m_demo = false;
     bool m_contentIsHdr = false;
     std::wstring m_sourceExe;

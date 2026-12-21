@@ -95,6 +95,7 @@ private:
     // Picked in the list; streaming starts with the button.
     HWND m_selectedWindow = nullptr;
     HMONITOR m_selectedDisplay = nullptr;
+    bool m_refreshPending = false; // List the sources again before the next frame
     std::chrono::steady_clock::time_point m_lastRender{};
     std::wstring m_screenshotPath;
     std::function<void()> m_pendingAction; // Runs after the frame is rendered
