@@ -2,6 +2,7 @@
 #include "pch.h"
 
 #include <mutex>
+#include <set>
 #include <thread>
 
 // Captures app audio with WASAPI process loopback and plays it from this
@@ -21,6 +22,7 @@ public:
     {
         bool running = false;
         std::wstring error;
+        std::wstring device;               // Silent output in use
         std::vector<std::wstring> sources; // Executable names currently captured
         float level = 0.f;                 // Recent peak, 0..1
     };
@@ -34,9 +36,13 @@ public:
     static std::vector<Device> EnumerateOutputDevices();
 
     // targetProcess = 0 captures every app except Discord and this one.
-    // An empty deviceId replays on the default device at normal session volume.
+    // The replay goes to an output nobody listens to, muted while it's in use:
+    // deviceId if it qualifies, otherwise one picked automatically. It never goes
+    // to a default device, so the game is never heard twice.
     void Configure(bool enabled, const std::wstring& deviceId, DWORD targetProcess);
     Status GetStatus() const;
+    // Stops for good and unmutes the output. Also done on destruction.
+    void Shutdown();
 
 private:
     struct Config
@@ -57,4 +63,5 @@ private:
     std::atomic<bool> m_stop = false;
     HANDLE m_wake = nullptr;
     Status m_status;
+    std::set<std::wstring> m_rejected; // Audio thread only: devices that turned out not to be silent
 };

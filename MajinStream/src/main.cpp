@@ -27,7 +27,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCmd)
 
     // Only one copy at a time. A second launch hands its options to the first
     // (with none, it just brings the first one forward), which is also how
-    // MajinLauncher sends commands to a running MajinStream.
+    // MajinGallery can send commands to a running MajinStream.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"MajinStream.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS)
     {

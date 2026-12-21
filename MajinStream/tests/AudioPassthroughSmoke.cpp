@@ -2,6 +2,8 @@
 // siblings, so capturing the helper's process tree cannot capture the tone
 // directly. No microphone or audio files are used.
 #include "../src/AudioPassthrough.cpp"
+#include "../src/SilentOutput.h"
+#include <endpointvolume.h>
 #include <iostream>
 
 namespace
@@ -35,11 +37,12 @@ namespace
         }
     };
 
-    void Tone()
+    void Tone(const std::wstring& deviceId)
     {
         auto enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
         winrt::com_ptr<IMMDevice> device;
-        winrt::check_hresult(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.put()));
+        winrt::check_hresult(deviceId.empty() ? enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.put())
+                                              : enumerator->GetDevice(deviceId.c_str(), device.put()));
         winrt::com_ptr<IAudioClient> render;
         winrt::check_hresult(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, render.put_void()));
         auto format = FloatFormat();
@@ -55,7 +58,7 @@ namespace
         winrt::check_hresult(render->Start());
         uint64_t sample = 0;
         auto started = GetTickCount64();
-        while (GetTickCount64() - started < 30000)
+        while (GetTickCount64() - started < 60000)
         {
             UINT32 padding = 0;
             winrt::check_hresult(render->GetCurrentPadding(&padding));
@@ -73,26 +76,92 @@ namespace
         render->Stop();
     }
 
-    void Relay(DWORD source, bool explicitDevice, bool allApps)
+    // Replays like the app does. Exit code 0: sound went out; 2: refused for lack of a silent output.
+    int Relay(DWORD source, const std::wstring& deviceId, DWORD duration)
     {
-        std::wstring deviceId;
-        if (explicitDevice)
-            for (const auto& device : AudioPassthrough::EnumerateOutputDevices())
-                if (device.isDefault) deviceId = device.id;
-        if (explicitDevice && deviceId.empty())
-            throw winrt::hresult_error(E_FAIL, L"No default output device");
         AudioPassthrough audio;
-        audio.Configure(true, deviceId, allApps ? 0 : source);
+        audio.Configure(true, deviceId, source);
         float peak = 0;
+        bool refused = false;
         auto started = GetTickCount64();
-        while (GetTickCount64() - started < 4500)
+        while (GetTickCount64() - started < duration)
         {
             const auto status = audio.GetStatus();
-            if (!status.error.empty()) throw winrt::hresult_error(E_FAIL, status.error);
+            refused |= !status.error.empty();
             peak = std::max(peak, status.level);
             Sleep(20);
         }
-        if (peak < .002f) throw winrt::hresult_error(E_FAIL, L"Helper's input meter stayed at zero");
+        return peak >= .002f ? 0 : refused ? 2 : 3;
+    }
+
+    winrt::com_ptr<IMMDevice> Device(const std::wstring& id)
+    {
+        auto enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
+        winrt::com_ptr<IMMDevice> device;
+        winrt::check_hresult(enumerator->GetDevice(id.c_str(), device.put()));
+        return device;
+    }
+
+    winrt::com_ptr<IAudioEndpointVolume> EndpointVolume(const std::wstring& id)
+    {
+        winrt::com_ptr<IAudioEndpointVolume> volume;
+        winrt::check_hresult(Device(id)->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, volume.put_void()));
+        return volume;
+    }
+
+    bool Muted(const std::wstring& id)
+    {
+        BOOL muted = FALSE;
+        winrt::check_hresult(EndpointVolume(id)->GetMute(&muted));
+        return muted != FALSE;
+    }
+
+    // Whether the process has ever opened a stream on the device.
+    bool PlaysOn(const std::wstring& id, DWORD pid)
+    {
+        winrt::com_ptr<IAudioSessionManager2> manager;
+        winrt::check_hresult(Device(id)->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, manager.put_void()));
+        winrt::com_ptr<IAudioSessionEnumerator> sessions;
+        winrt::check_hresult(manager->GetSessionEnumerator(sessions.put()));
+        int count = 0;
+        sessions->GetCount(&count);
+        for (int i = 0; i < count; ++i)
+        {
+            winrt::com_ptr<IAudioSessionControl> control;
+            winrt::check_hresult(sessions->GetSession(i, control.put()));
+            DWORD owner = 0;
+            control.as<IAudioSessionControl2>()->GetProcessId(&owner);
+            if (owner == pid)
+                return true;
+        }
+        return false;
+    }
+
+    DWORD ExitCode(const Child& child, DWORD timeout)
+    {
+        DWORD code = STILL_ACTIVE;
+        WaitForSingleObject(child.process.get(), timeout);
+        winrt::check_bool(GetExitCodeProcess(child.process.get(), &code));
+        return code;
+    }
+
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::cout << (ok ? "PASS  " : "FAIL  ") << what << std::endl;
+        g_failures += ok ? 0 : 1;
+    }
+
+    void TestRanking()
+    {
+        using SilentOutput::Rank;
+        const int steam = Rank({ L"Steam Streaming Speakers", L"ROOT", Speakers });
+        const int monitor = Rank({ L"NVIDIA High Definition Audio", L"HDAUDIO", DigitalAudioDisplayDevice });
+        const int realtek = Rank({ L"Realtek(R) Audio", L"HDAUDIO", Speakers });
+        const int headset = Rank({ L"USB Headset", L"USB", Headset });
+        Expect(steam >= 0 && steam < monitor && monitor < realtek && realtek < headset, "ranking: Steam, monitor, speakers, headset");
+        Expect(Rank({ L"SteelSeries Sonar Virtual Audio Device", L"ROOT", Speakers }) < 0, "ranking: virtual mixers are never automatic");
+        Expect(Rank({ L"Steam Streaming Microphone", L"ROOT", Speakers }) < 0, "ranking: virtual microphones are never automatic");
     }
 
     float Measure(ProcessCapture& capture, DWORD duration)
@@ -115,34 +184,75 @@ int wmain(int argc, wchar_t** argv)
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     try
     {
-        if (argc == 2 && std::wstring_view(argv[1]) == L"--source") { Tone(); return 0; }
-        if (argc == 5 && std::wstring_view(argv[1]) == L"--relay")
+        const std::wstring mode = argc > 1 ? argv[1] : L"";
+        if (mode == L"--source")
         {
-            Relay(std::stoul(argv[2]), std::stoi(argv[3]) != 0, std::stoi(argv[4]) != 0);
+            Tone(argc > 2 ? argv[2] : L"");
             return 0;
         }
+        if (mode == L"--relay")
+            return Relay(std::stoul(argv[2]), argv[3], std::stoul(argv[4]));
+
+        TestRanking();
+
+        std::wstring listening, silent;
+        for (const auto& device : AudioPassthrough::EnumerateOutputDevices())
+            (device.isDefault ? listening : silent) = device.id;
+        if (listening.empty() || silent.empty())
+            throw winrt::hresult_error(E_FAIL, L"The test needs a default output and another one");
+        EndpointVolume(silent)->SetMute(FALSE, nullptr);
+
         Child source(L"--source");
-        ProcessCapture sourceCapture;
-        if (!sourceCapture.Start(source.Pid())) throw winrt::hresult_error(E_FAIL, L"Source capture failed");
-        const float sourcePeak = Measure(sourceCapture, 1500);
-        std::cout << "Source peak: " << sourcePeak << std::endl;
-        if (sourcePeak < .002f) throw winrt::hresult_error(E_FAIL, L"Test tone unavailable");
-        bool passed = true;
-        for (int mode = 0; mode < 3; ++mode)
         {
-            Child relay(L"--relay " + std::to_wstring(source.Pid()) + (mode == 1 ? L" 1" : L" 0") + (mode == 2 ? L" 1" : L" 0"));
-            ProcessCapture observer;
-            if (!observer.Start(relay.Pid())) throw winrt::hresult_error(E_FAIL, L"Relay capture failed");
-            float peak = Measure(observer, 3500);
-            DWORD exitCode = STILL_ACTIVE;
-            WaitForSingleObject(relay.process.get(), 3000);
-            winrt::check_bool(GetExitCodeProcess(relay.process.get(), &exitCode));
-            bool ok = peak > .002f && exitCode == 0;
-            std::cout << (mode == 0 ? "Default / captured app" : mode == 1 ? "Explicit / captured app" : "Default / all apps")
-                << ": peak=" << peak << (ok ? " PASS" : " FAIL") << std::endl;
-            passed &= ok;
+            ProcessCapture capture;
+            if (!capture.Start(source.Pid()) || Measure(capture, 1500) < .002f)
+                throw winrt::hresult_error(E_FAIL, L"Test tone unavailable");
         }
-        return passed ? 0 : 1;
+        auto relayArgs = [&](const std::wstring& device, int duration) {
+            return L"--relay " + std::to_wstring(source.Pid()) + L" \"" + device + L"\" " + std::to_wstring(duration);
+        };
+
+        {
+            Child relay(relayArgs(silent, 7000));
+            ProcessCapture discord; // Same API and target Discord uses
+            if (!discord.Start(relay.Pid()))
+                throw winrt::hresult_error(E_FAIL, L"Relay capture failed");
+            Expect(Measure(discord, 5500) > .002f, "viewers get the sound, also after the self-check");
+            Expect(Muted(silent), "the silent output is muted meanwhile");
+            Expect(!Muted(listening) && !PlaysOn(listening, relay.Pid()), "nothing extra plays where the user listens");
+            Expect(ExitCode(relay, 5000) == 0, "the replay reports sound");
+            Expect(!Muted(silent), "the output is unmuted afterwards");
+        }
+        {
+            // Automatic, and asking for the default output: a silent one or nothing.
+            Child automatic(relayArgs(L"", 3500)), onDefault(relayArgs(listening, 3500));
+            Sleep(2500);
+            Expect(!PlaysOn(listening, automatic.Pid()), "automatic never plays on the default output");
+            Expect(!PlaysOn(listening, onDefault.Pid()), "choosing the default output doesn't play on it either");
+            Expect(!Muted(listening), "the default output is never muted");
+            const DWORD a = ExitCode(automatic, 5000), b = ExitCode(onDefault, 5000);
+            Expect((a == 0 || a == 2) && (b == 0 || b == 2), "it finds a silent output or says there is none");
+        }
+        {
+            Child relay(relayArgs(silent, 30000));
+            Sleep(1500);
+            const bool before = Muted(silent);
+            Child other(L"--source \"" + silent + L"\"");
+            Sleep(3000);
+            Expect(before && !Muted(silent), "the output is handed back when another app uses it");
+        }
+        {
+            {
+                Child relay(relayArgs(silent, 30000));
+                Sleep(1500);
+            } // Killed
+            const bool left = Muted(silent);
+            AudioPassthrough next;
+            Sleep(1000);
+            Expect(left && !Muted(silent), "a restart unmutes the output after a crash");
+        }
+        std::cout << g_failures << " failures" << std::endl;
+        return g_failures ? 1 : 0;
     }
     catch (winrt::hresult_error const& e)
     {

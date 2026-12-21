@@ -21,11 +21,9 @@ namespace WindowUtil
         return s;
     }
 
-    // File name of the executable that owns the window, e.g. "eldenring.exe".
-    inline std::wstring ProcessExe(HWND hwnd)
+    // File name of a process's executable, e.g. "eldenring.exe".
+    inline std::wstring ProcessExe(DWORD pid)
     {
-        DWORD pid = 0;
-        GetWindowThreadProcessId(hwnd, &pid);
         std::wstring name;
         if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid))
         {
@@ -39,6 +37,13 @@ namespace WindowUtil
             CloseHandle(process);
         }
         return name;
+    }
+
+    inline std::wstring ProcessExe(HWND hwnd)
+    {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        return ProcessExe(pid);
     }
 
     inline std::wstring WindowTitle(HWND hwnd)

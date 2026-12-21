@@ -1155,65 +1155,57 @@ void Panel::DrawAudio(float width)
 
     ImGui::BeginDisabled(!s.audioEnabled);
 
-    // Output device the audio is replayed into.
-    ImGui::TextUnformatted("Reproducir por");
-    const AudioPassthrough::Device* selected = nullptr;
-    for (const auto& d : m_audioDevices)
-        if (d.id == s.audioDevice)
-            selected = &d;
-    constexpr char kAutomatic[] = "Salida predeterminada (lo oirás dos veces)";
-    std::string preview = selected ? Utf8(selected->name) : s.audioDevice.empty() ? kAutomatic : "El dispositivo elegido no está disponible";
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::PushStyleColor(ImGuiCol_FrameBg, Vec(0x1E1F22));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, Vec(kHover));
-    if (ImGui::BeginCombo("##device", preview.c_str()))
+    ImGui::PushFont(m_fontSmall);
+    MutedText("Lo oyen los de Discord y tú solo oyes el juego, nunca doble. MajinStream usa una salida que no "
+              "escuchas, la silencia mientras transmites y la deja como estaba al parar.");
+    ImGui::PopFont();
+
+    Toggle("Ajustes manuales (avanzado)", &m_showAdvancedAudio);
+    if (m_showAdvancedAudio)
     {
-        if (ImGui::Selectable(kAutomatic, s.audioDevice.empty()) && !s.audioDevice.empty())
-        {
-            s.audioDevice.clear();
-            changed = true;
-        }
-        ImGui::Separator();
+        // Output device the audio is replayed into.
+        ImGui::TextUnformatted("Salida silenciosa");
+        const AudioPassthrough::Device* selected = nullptr;
         for (const auto& d : m_audioDevices)
+            if (d.id == s.audioDevice)
+                selected = &d;
+        constexpr char kAutomatic[] = "Automática (recomendado)";
+        std::string preview = selected ? Utf8(selected->name) : s.audioDevice.empty() ? kAutomatic : "La elegida no está conectada (uso otra)";
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, Vec(0x1E1F22));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, Vec(kHover));
+        if (ImGui::BeginCombo("##device", preview.c_str()))
         {
-            std::string label = Utf8(d.name) + (d.isDefault ? "  (predeterminado)" : "");
-            if (ImGui::Selectable(label.c_str(), d.id == s.audioDevice))
+            if (ImGui::Selectable(kAutomatic, s.audioDevice.empty()) && !s.audioDevice.empty())
             {
-                s.audioDevice = d.id;
+                s.audioDevice.clear();
                 changed = true;
             }
+            ImGui::Separator();
+            for (const auto& d : m_audioDevices)
+            {
+                std::string label = Utf8(d.name) + (d.isDefault ? "  (predeterminado)" : "");
+                // The one you listen on can't be the silent one.
+                if (ImGui::Selectable(label.c_str(), d.id == s.audioDevice, d.isDefault ? ImGuiSelectableFlags_Disabled : 0))
+                {
+                    s.audioDevice = d.id;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
         }
-        ImGui::EndCombo();
-    }
-    ImGui::PopStyleColor(2);
+        ImGui::PopStyleColor(2);
 
-    ImGui::PushFont(m_fontSmall);
-    if (s.audioDevice.empty() || (selected && selected->isDefault))
-    {
-        ImGui::PushStyleColor(ImGuiCol_Text, Vec(0xF0B232));
-        ImGui::TextWrapped(ICON_WARNING "  Es la salida que escuchas, así que oirás el juego dos veces. "
-                           "Elige una que no uses, como los altavoces de un monitor, y apágala físicamente.");
-        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0, S(2)));
+        ImGui::TextUnformatted("Audio de");
+        const char* modes[] = { "El juego", "Todas las apps" };
+        if (Segmented("##audioMode", modes, 2, &s.audioMode, ImGui::GetContentRegionAvail().x))
+            changed = true;
+        ImGui::PushFont(m_fontSmall);
+        MutedText(s.audioMode == 0 ? "Solo la app que capturas. Si capturas una pantalla, se usan todas."
+                                   : "Todas las apps menos Discord, para que no se oiga la llamada.");
+        ImGui::PopFont();
     }
-    else if (!selected)
-    {
-        MutedText("La salida elegida no está disponible. Vuelve a conectarla o elige otra.");
-    }
-    else
-    {
-        MutedText("Discord coge el sonido de aquí. No lo oirás salvo que escuches esta salida. No la silencies en Windows: apágala físicamente.");
-    }
-    ImGui::PopFont();
-
-    ImGui::Dummy(ImVec2(0, S(2)));
-    ImGui::TextUnformatted("Audio de");
-    const char* modes[] = { "El juego", "Todas las apps" };
-    if (Segmented("##audioMode", modes, 2, &s.audioMode, ImGui::GetContentRegionAvail().x))
-        changed = true;
-    ImGui::PushFont(m_fontSmall);
-    MutedText(s.audioMode == 0 ? "Solo la app que capturas. Si capturas una pantalla, se usan todas."
-                               : "Todas las apps menos Discord, para que no se oiga la llamada.");
-    ImGui::PopFont();
     ImGui::EndDisabled();
 
     // Live status and level meter.
@@ -1252,9 +1244,9 @@ void Panel::DrawAudio(float width)
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(color));
     ImGui::TextWrapped("%s", line.c_str());
     ImGui::PopStyleColor();
-    MutedText("En Discord, activa Sonido en los ajustes del stream. "
-              "No silencies MajinStream en el mezclador de volumen de Windows. "
-              "El medidor indica el audio capturado, no confirma que lo oigan.");
+    if (!status.device.empty())
+        MutedText(("Va por: " + Utf8(status.device) + " (silenciada)").c_str());
+    MutedText("En Discord, activa Sonido en los ajustes del stream.");
     ImGui::PopFont();
 
     EndCard();
@@ -1321,7 +1313,7 @@ void Panel::DrawHowTo(float width, float height)
     const char* steps[] = {
         "Abre el juego en ventana sin bordes. La primera vez, elígelo arriba.",
         "En Discord, comparte la ventana con el nombre del juego e icono de MajinStream.",
-        "Activa Sonido y elige en Audio una salida que no escuches.",
+        "Activa Sonido en Discord. Tú solo oyes el juego, nunca doble.",
     };
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -1397,7 +1389,7 @@ LRESULT Panel::HandleMessage(UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_COPYDATA:
     {
-        // Options from a second launch (or MajinLauncher). None means "show yourself".
+        // Options from a second launch (or MajinGallery). None means "show yourself".
         auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lp);
         if (!data || data->dwData != 0x4D53)
             return FALSE;
@@ -1428,6 +1420,10 @@ LRESULT Panel::HandleMessage(UINT msg, WPARAM wp, LPARAM lp)
     }
     case WM_ERASEBKGND:
         return 1;
+    case WM_ENDSESSION:
+        if (wp)
+            m_app.OnSessionEnding();
+        return 0;
     case WM_CLOSE:
         DestroyWindow(m_hwnd);
         return 0;

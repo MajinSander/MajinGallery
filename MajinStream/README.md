@@ -16,8 +16,8 @@ SDR en la GPU y la muestra en una ventana de salida limpia. Compartes esa ventan
 Discord y se ve como si el juego estuviera corriendo en SDR.
 
 Basado en [Discord HDR Helper](https://github.com/10-Gauge/Discord-HDR-Helper) de
-10-Gauge (licencia MIT). Forma parte de MajinGallery y algún día irá dentro de
-MajinLauncher.
+10-Gauge (licencia MIT). Vive en el repositorio de MajinGallery, pero es un programa
+aparte: cada uno funciona solo y pueden comunicarse entre sí.
 
 ## Qué hace
 
@@ -44,7 +44,8 @@ MajinLauncher.
   Discord oscurece las ventanas que están en el SDR.
 - **El audio del juego viaja con el stream.** Discord solo envía el sonido de la app
   que tiene la ventana compartida, así que MajinStream reproduce el audio del juego
-  desde su propio proceso.
+  desde su propio proceso. **Tú no lo oyes doble y no hay que configurar nada:** lo
+  manda a una salida que no usas y la silencia mientras transmite.
 - **Iniciar con Windows**, minimizado.
 - **Ajustes manuales escondidos.** En *Imagen > Ajustes manuales* puedes fijar el
   blanco, el pico, la curva (SDR nativo, BT.2390, Reinhard o Recorte), dónde empieza
@@ -63,10 +64,7 @@ MajinLauncher.
    exclusiva no se puede capturar).
 2. La primera vez, elige la ventana del juego en *Fuente*. Las siguientes veces se
    captura solo.
-3. En **Audio**, elige una salida que no escuches (por ejemplo los altavoces de un
-   monitor) y apágala físicamente. **No silencies MajinStream en el mezclador de
-   Windows**, o Discord recibirá silencio.
-4. En Discord, comparte pantalla, abre **Aplicaciones** y elige la ventana con el
+3. En Discord, comparte pantalla, abre **Aplicaciones** y elige la ventana con el
    nombre del juego y el icono de MajinStream (no la del juego, ni *MajinStream ·
    Ajustes*). Activa **Sonido**.
 
@@ -81,7 +79,23 @@ MajinLauncher.
   nits o pon el mismo valor en *Ajustes manuales > Blanco del juego*.
 - Los ajustes se guardan en `%APPDATA%\MajinStream\settings.ini`.
 
-## Control desde otros programas (MajinLauncher)
+## Audio sin oírlo doble
+
+Discord captura el sonido de cada programa antes de que Windows aplique el silencio
+del dispositivo. MajinStream lo aprovecha:
+
+- Elige solo una salida que nadie escucha: primero *Steam Streaming Speakers* si Steam
+  la tiene instalada (es un altavoz virtual que no suena en ningún sitio), después un
+  monitor por HDMI o DisplayPort y después otras salidas físicas.
+- La silencia mientras transmite y la deja como estaba al parar. Si el programa se
+  cierra de golpe, la restaura al volver a abrirlo.
+- Nunca usa tu salida predeterminada, ni una en la que suene otro programa, ni la que
+  tenga abierta Discord. Si empiezas a usar la elegida, la suelta y busca otra.
+- Si no hay ninguna libre, el stream va sin sonido y la pestaña *Audio* lo avisa.
+- Las salidas virtuales de otros programas (Sonar, Voicemeeter, VB-Cable) y las
+  Bluetooth no se eligen solas, porque pueden acabar en tus cascos o en tu micrófono.
+
+## Control desde MajinGallery u otros programas
 
 MajinStream solo se abre una vez. Si lo vuelves a lanzar con opciones, se las pasa a
 la copia que ya está abierta:

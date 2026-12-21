@@ -56,12 +56,14 @@ public:
     void OnSourceClosed();
 
     // Command-line options, from this launch or forwarded by a second launch
-    // (MajinLauncher drives MajinStream this way). See README for the list.
+    // (MajinGallery can drive MajinStream this way). See README for the list.
     void HandleCommands(const std::vector<std::wstring>& args);
 
     // Call after changing `settings`: saves them and applies them right away.
     void ApplySettings();
     void RefreshDisplayInfo();
+    // Windows is shutting down: give the silent output back before we are killed.
+    void OnSessionEnding() { m_audio.Shutdown(); }
 
 private:
     void StartCapture(winrt::Windows::Graphics::Capture::GraphicsCaptureItem const& item);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MajinStream VERSION 1.0.0 LANGUAGES CXX RC)
+project(MajinStream VERSION 1.1.0 LANGUAGES CXX RC)
 
 if(NOT MSVC)
     message(FATAL_ERROR "MajinStream uses C++/WinRT and needs the MSVC toolchain (Visual Studio 2022 or newer).")
@@ -38,6 +38,7 @@ add_executable(MajinStream WIN32
     src/OutputWindow.cpp
     src/Panel.cpp
     src/Settings.cpp
+    src/SilentOutput.cpp
     src/Tonemapper.cpp
     src/app.rc
     src/app.manifest)
@@ -50,14 +51,14 @@ target_precompile_headers(MajinStream PRIVATE src/pch.h)
 target_link_libraries(MajinStream PRIVATE
     imgui d3d11 dxgi d3dcompiler d2d1 dcomp dwrite dwmapi windowscodecs mmdevapi windowsapp shell32 user32 ole32 advapi32)
 
-# Opt-in: requires Windows 11 and an active audio output; plays a quiet test tone.
+# Opt-in: requires Windows 11 and two active audio outputs; plays a quiet test tone.
 option(HDR_HELPER_AUDIO_TESTS "Build the WASAPI hardware smoke test" OFF)
 if(HDR_HELPER_AUDIO_TESTS)
     enable_testing()
-    add_executable(AudioPassthroughSmoke tests/AudioPassthroughSmoke.cpp)
+    add_executable(AudioPassthroughSmoke tests/AudioPassthroughSmoke.cpp src/SilentOutput.cpp)
     target_compile_definitions(AudioPassthroughSmoke PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
     target_compile_options(AudioPassthroughSmoke PRIVATE /W4 /permissive- /utf-8 /EHsc)
-    target_link_libraries(AudioPassthroughSmoke PRIVATE mmdevapi windowsapp ole32 user32)
+    target_link_libraries(AudioPassthroughSmoke PRIVATE mmdevapi windowsapp ole32 user32 advapi32 dwmapi)
     add_test(NAME AudioPassthroughSmoke COMMAND AudioPassthroughSmoke)
-    set_tests_properties(AudioPassthroughSmoke PROPERTIES TIMEOUT 45)
+    set_tests_properties(AudioPassthroughSmoke PROPERTIES TIMEOUT 90)
 endif()
