@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "AudioPassthrough.h"
 #include "Capture.h"
+#include "CardCapture.h"
 #include "Display.h"
 #include "Gpu.h"
 #include "OutputWindow.h"
@@ -28,7 +29,7 @@ public:
 
     Settings settings;
 
-    bool Capturing() const { return m_capture != nullptr || m_demo; }
+    bool Capturing() const { return m_capture || m_card || m_demo; }
     HMONITOR SourceMonitor() const { return m_sourceMonitor; }
     HWND SourceWindow() const { return m_sourceWindow; }
     const std::wstring& SourceName() const { return m_sourceName; }
@@ -50,6 +51,12 @@ public:
 
     void CaptureMonitor(const DisplayInfo& display);
     void CaptureWindow(HWND window, const std::wstring& name);
+    void CaptureCard(const CardDevice& device);
+    // The card's driver has something to say, e.g. that it was unplugged.
+    void OnCardEvent();
+    // The card being streamed, or null.
+    const CardCapture* Card() const { return m_card.get(); }
+    const CardDevice& SourceCard() const { return m_cardDevice; }
     void StopCapture(const std::wstring& error = {});
     void OnSourceClosed();
 
@@ -71,6 +78,8 @@ public:
 
 private:
     void StartCapture(winrt::Windows::Graphics::Capture::GraphicsCaptureItem const& item);
+    void BeginStream(UINT width, UINT height);
+    void WriteCardReport(const std::string& report);
     void StartDemo();
     void ProcessFrame();
     TonemapParams Params() const;
@@ -86,6 +95,9 @@ private:
     OutputWindow m_output;
     std::unique_ptr<Panel> m_panel;
     std::unique_ptr<Capture> m_capture;
+    std::unique_ptr<CardCapture> m_card;
+    CardConverter m_cardConverter;
+    CardDevice m_cardDevice;
     AudioPassthrough m_audio;
 
     HANDLE m_frameEvent = nullptr;

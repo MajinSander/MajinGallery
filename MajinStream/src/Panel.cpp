@@ -586,6 +586,8 @@ void Panel::RefreshSources()
 {
     m_displays = EnumerateDisplays();
     m_audioDevices = AudioPassthrough::EnumerateOutputDevices();
+    m_audioInputs = AudioPassthrough::EnumerateInputDevices();
+    m_cards = CardCapture::Enumerate();
 
     m_windows.clear();
     EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
@@ -898,7 +900,13 @@ void Panel::DrawSources(float width, float height)
     // What the button would stream: the selection on the open tab, if it's still
     // there and isn't being streamed already.
     std::function<void()> play;
-    if (m_sourceTab == 1)
+    if (m_sourceTab == 2)
+    {
+        for (const CardDevice& c : m_cards)
+            if (c.path == m_selectedCard && !(m_app.Card() && m_app.SourceCard().path == c.path))
+                play = [this, c] { m_app.CaptureCard(c); };
+    }
+    else if (m_sourceTab == 1)
     {
         for (const DisplayInfo& d : m_displays)
             if (d.monitor == m_selectedDisplay && !(m_app.Capturing() && m_app.SourceMonitor() == d.monitor))
@@ -913,15 +921,15 @@ void Panel::DrawSources(float width, float height)
 
     // Right side of the header: tabs, refresh, stream, stop.
     float btnH = ImGui::GetFrameHeight();
-    float segW = S(190);
-    bool wide = inner > S(540);
+    float segW = S(240);
+    bool wide = inner > S(600);
     float refreshW = wide ? S(108) : btnH;
     float playW = play || !m_app.Capturing() ? S(108) : 0.f;
     float stopW = m_app.Capturing() ? S(80) : 0.f;
     float x = rowStart.x + inner - segW - refreshW - S(8) - (playW > 0 ? playW + S(8) : 0.f) - (stopW > 0 ? stopW + S(8) : 0.f);
     ImGui::SetCursorPos(ImVec2(x, rowStart.y));
-    const char* tabs[] = { ICON_WINDOW "  Ventanas", ICON_DISPLAY "  Pantallas" };
-    if (Segmented("##srctab", tabs, 2, &m_sourceTab, segW))
+    const char* tabs[] = { "Ventanas", "Pantallas", "Capturadoras" };
+    if (Segmented("##srctab", tabs, 3, &m_sourceTab, segW))
         RefreshSources();
     x += segW + S(8);
     ImGui::SetCursorPos(ImVec2(x, rowStart.y));
@@ -958,7 +966,25 @@ void Panel::DrawSources(float width, float height)
     ImGui::PopStyleColor();
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, S(4)));
 
-    if (m_sourceTab == 1)
+    if (m_sourceTab == 2)
+    {
+        if (m_cards.empty())
+            MutedText("No hay capturadoras conectadas.");
+        for (size_t i = 0; i < m_cards.size(); ++i)
+        {
+            const CardDevice& c = m_cards[i];
+            const bool live = m_app.Card() && m_app.SourceCard().path == c.path;
+            char detail[128] = "Capturadora o cámara";
+            if (live)
+                snprintf(detail, sizeof(detail), "%u \xC3\x97 %u  \xC2\xB7  %.0f fps  \xC2\xB7  %s  \xC2\xB7  en directo", m_app.Card()->Mode().width,
+                         m_app.Card()->Mode().height, m_app.Card()->Mode().fps, m_app.Card()->Hdr() ? "HDR" : "SDR");
+            ImGui::PushID(int(i));
+            if (SourceRow("##card", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_VIDEO, Utf8(c.name), detail, m_selectedCard == c.path))
+                m_selectedCard = c.path;
+            ImGui::PopID();
+        }
+    }
+    else if (m_sourceTab == 1)
     {
         for (size_t i = 0; i < m_displays.size(); ++i)
         {
@@ -1004,6 +1030,63 @@ void Panel::DrawSources(float width, float height)
     EndCard();
 }
 
+// Shown with the picture settings while the card tab is open or a card is live.
+void Panel::DrawCardOptions()
+{
+    Settings& s = m_app.settings;
+    bool changed = false, reopen = false;
+
+    ImGui::TextUnformatted("Señal de la capturadora");
+    const char* signals[] = { "Automática", "HDR", "SDR" };
+    if (Segmented("##cardSignal", signals, 3, &s.cardSignal, ImGui::GetContentRegionAvail().x))
+        changed = reopen = true;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Si los colores salen apagados o quemados, elige lo que esté mandando la consola.");
+
+    if (const CardCapture* card = m_app.Card())
+    {
+        auto label = [](int w, int h) { return std::to_string(w) + " \xC3\x97 " + std::to_string(h); };
+        ImGui::TextUnformatted("Resolución");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##cardSize", s.cardWidth ? label(s.cardWidth, s.cardHeight).c_str() : "La que recibe"))
+        {
+            auto pick = [&](int w, int h, const char* text) {
+                if (ImGui::Selectable(text, s.cardWidth == w && s.cardHeight == h) && (s.cardWidth != w || s.cardHeight != h))
+                {
+                    s.cardWidth = w;
+                    s.cardHeight = h;
+                    changed = reopen = true;
+                }
+            };
+            pick(0, 0, "La que recibe");
+            std::vector<std::pair<UINT, UINT>> sizes;
+            for (const CardMode& m : card->Modes())
+                sizes.push_back({ m.width, m.height });
+            std::sort(sizes.rbegin(), sizes.rend());
+            sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+            for (auto [w, h] : sizes)
+                pick(int(w), int(h), label(int(w), int(h)).c_str());
+            ImGui::EndCombo();
+        }
+    }
+
+    ImGui::TextUnformatted("Nombre en Discord");
+    char title[128] = {};
+    strncpy_s(title, Utf8(s.cardTitle).c_str(), _TRUNCATE);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::InputText("##cardTitle", title, sizeof(title)))
+    {
+        s.cardTitle = winrt::to_hstring(title);
+        changed = true;
+    }
+    ImGui::Dummy(ImVec2(0, S(6)));
+
+    if (changed)
+        m_app.ApplySettings();
+    if (reopen && m_app.Card())
+        m_pendingAction = [this, device = m_app.SourceCard()] { m_app.CaptureCard(device); };
+}
+
 void Panel::DrawPicture(float width)
 {
     BeginCard("##picture", width);
@@ -1023,10 +1106,14 @@ void Panel::DrawPicture(float width)
         ImGui::PopStyleColor();
     };
 
+    if (m_sourceTab == 2 || m_app.Card())
+        DrawCardOptions();
+
     // What the automatic mode decided, so it's clear nothing needs tuning.
     const DisplayInfo& display = m_app.SourceDisplay();
     char value[96];
     const char* content = !m_app.Capturing()          ? "\xE2\x80\x94"
+                          : m_app.Card()               ? (m_app.ContentIsHdr() ? "HDR de la consola" : "SDR de la consola")
                           : !display.hdr               ? "SDR (pantalla sin HDR)"
                           : m_app.ContentIsHdr()       ? "HDR detectado"
                                                        : "SDR";
@@ -1291,6 +1378,30 @@ void Panel::DrawAudio(float width)
         ImGui::PopStyleColor(2);
 
         ImGui::Dummy(ImVec2(0, S(2)));
+        ImGui::TextUnformatted("Sonido de la capturadora");
+        const AudioPassthrough::Device* input = nullptr;
+        for (const auto& d : m_audioInputs)
+            if (d.id == s.cardAudio)
+                input = &d;
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::BeginCombo("##cardAudio", input ? Utf8(input->name).c_str() : "Automático (recomendado)"))
+        {
+            if (ImGui::Selectable("Automático (recomendado)", s.cardAudio.empty()) && !s.cardAudio.empty())
+            {
+                s.cardAudio.clear();
+                changed = true;
+            }
+            ImGui::Separator();
+            for (const auto& d : m_audioInputs)
+                if (ImGui::Selectable(Utf8(d.name).c_str(), d.id == s.cardAudio))
+                {
+                    s.cardAudio = d.id;
+                    changed = true;
+                }
+            ImGui::EndCombo();
+        }
+
+        ImGui::Dummy(ImVec2(0, S(2)));
         ImGui::TextUnformatted("Audio de");
         const char* modes[] = { "El juego", "Todas las apps" };
         if (Segmented("##audioMode", modes, 2, &s.audioMode, ImGui::GetContentRegionAvail().x))
@@ -1477,6 +1588,9 @@ LRESULT Panel::HandleMessage(UINT msg, WPARAM wp, LPARAM lp)
     case WM_APP_SOURCE_CLOSED:
         m_app.OnSourceClosed();
         RefreshSources();
+        return 0;
+    case WM_APP_CARD_EVENT:
+        m_app.OnCardEvent();
         return 0;
     case WM_COPYDATA:
     {

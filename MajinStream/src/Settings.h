@@ -24,6 +24,12 @@ struct Settings
     bool useGameName = true;  // Title the output window after the game, so Discord shows its name
     int streamLevel = 100;    // Output brightness in percent; lower it if the stream looks too bright
 
+    int cardSignal = 0;       // Capture card: 0 = automatic, 1 = HDR, 2 = SDR (see CardSignal)
+    int cardWidth = 0;        // Capture card size; 0 = what the card is receiving
+    int cardHeight = 0;
+    std::wstring cardTitle = L"PS5"; // Name Discord shows while streaming a card
+    std::wstring cardAudio;   // Recording device with the card's sound; empty = automatic
+
     bool audioEnabled = true;   // Replay app audio so Discord's window share carries it
     int audioMode = 0;          // 0 = the captured window's app (all apps for a display), 1 = all apps
     std::wstring audioDevice;   // Output device to replay into; empty = pick a silent one

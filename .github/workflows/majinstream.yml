@@ -57,7 +57,7 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -A x64 -DHDR_HELPER_AUDIO_TESTS=ON
-          cmake --build build --config Release --target AudioPassthroughSmoke --parallel
+          cmake --build build --config Release --target AudioPassthroughSmoke AudioCardTest --parallel
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure -V
@@ -118,6 +118,16 @@ jobs:
           name: ui-screenshot
           path: MajinStream/ui-screenshot.png
           if-no-files-found: ignore
+
+      - name: Virtual camera
+        timeout-minutes: 5
+        run: |
+          choco install obs-studio -y --no-progress | Select-Object -Last 5
+          Get-ChildItem "$env:ProgramFiles\obs-studio\data\obs-plugins\win-dshow" -Filter 'obs-virtualcam-module*.dll' | ForEach-Object {
+            $_.FullName
+            $sys = if ($_.Name -match '32') { "$env:SystemRoot\SysWOW64" } else { "$env:SystemRoot\System32" }
+            Start-Process "$sys\regsvr32.exe" -ArgumentList '/s', "`"$($_.FullName)`"" -Wait
+          }
 
       - name: Capture test
         timeout-minutes: 3
