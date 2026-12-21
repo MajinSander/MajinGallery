@@ -75,6 +75,7 @@ private:
     winrt::com_ptr<ID3D11Texture2D> m_staging[2];
     bool m_stagingFilled[2] = {};
     int m_stagingIndex = 0;
+    int m_skippedReads = 0;
     UINT m_width = 0, m_height = 0;
     std::vector<uint32_t> m_pixels; // Last frame read back, m_pixelsWidth x m_pixelsHeight BGRA
     UINT m_pixelsWidth = 0, m_pixelsHeight = 0;
