@@ -74,6 +74,13 @@ namespace
         return format == CardFormat::P010 ? "P010" : format == CardFormat::NV12 ? "NV12" : format == CardFormat::YUY2 ? "YUY2" : "?";
     }
 
+    std::string GuidText(const GUID& id)
+    {
+        OLECHAR text[40] = {};
+        StringFromGUID2(id, text, 40);
+        return WindowUtil::Utf8(text);
+    }
+
     struct VideoType
     {
         CardMode mode;
@@ -571,33 +578,39 @@ struct CardCapture::Impl
 
             VideoType current;
             AM_MEDIA_TYPE* mt = nullptr;
-            if (SUCCEEDED(config->GetFormat(&mt)) && mt)
+            HRESULT formatResult = config->GetFormat(&mt);
+            if (SUCCEEDED(formatResult) && mt)
             {
                 ReadVideoType(*mt, current);
+                Note("type %s, format %s, %lu bytes", GuidText(mt->majortype).c_str(), GuidText(mt->formattype).c_str(), mt->cbFormat);
                 DeleteType(mt);
             }
             Note("current %ux%u %.2f fps %s", current.mode.width, current.mode.height, current.mode.fps, FormatName(current.mode.format));
+            Note("GetFormat %08X", unsigned(formatResult));
 
             int count = 0, capsSize = 0;
-            config->GetNumberOfCapabilities(&count, &capsSize);
+            HRESULT countResult = config->GetNumberOfCapabilities(&count, &capsSize);
+            Note("%d modes, %d bytes, %08X", count, capsSize, unsigned(countResult));
             std::vector<BYTE> caps(size_t(std::max<int>(capsSize, sizeof(VIDEO_STREAM_CONFIG_CAPS))));
             std::vector<int> indexes;
             modes.clear();
             for (int i = 0; i < count; ++i)
             {
                 mt = nullptr;
-                if (config->GetStreamCaps(i, &mt, caps.data()) != S_OK || !mt)
+                HRESULT capsResult = config->GetStreamCaps(i, &mt, caps.data());
+                if (FAILED(capsResult) || !mt)
+                {
+                    Note("mode %d: %08X", i, unsigned(capsResult));
                     continue;
+                }
                 VideoType offered;
                 const bool readable = ReadVideoType(*mt, offered);
                 auto* c = reinterpret_cast<const VIDEO_STREAM_CONFIG_CAPS*>(caps.data());
                 if (c->MinFrameInterval > 0)
                     offered.mode.fps = std::max(offered.mode.fps, 1e7f / float(c->MinFrameInterval));
-                OLECHAR subtype[40] = {};
-                StringFromGUID2(mt->subtype, subtype, 40);
                 if (readable)
                     Note("mode %d: %ux%u %.2f fps %s flags %08X %s", i, offered.mode.width, offered.mode.height, offered.mode.fps,
-                         FormatName(offered.mode.format), offered.colorFlags, WindowUtil::Utf8(subtype).c_str());
+                         FormatName(offered.mode.format), offered.colorFlags, GuidText(mt->subtype).c_str());
                 if (readable && offered.mode.format != CardFormat::None)
                 {
                     modes.push_back(offered.mode);
