@@ -5,6 +5,7 @@ namespace
     constexpr wchar_t kSection[] = L"Picture";
     constexpr int kVersion = 2; // 2: MajinStream 1.2, highlights start to compress at 70% instead of 50%
     constexpr wchar_t kStreamSection[] = L"Stream";
+    constexpr wchar_t kCardSection[] = L"Card";
     constexpr wchar_t kAudioSection[] = L"Audio";
     constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     constexpr wchar_t kRunValue[] = L"MajinStream";
@@ -67,6 +68,12 @@ void Settings::Load(std::wstring path)
     outputOnHdrDisplay = ReadBool(path, kStreamSection, L"OutputOnHdrDisplay", true);
     hidePanelFromCapture = ReadBool(path, kStreamSection, L"HidePanelFromCapture", true);
     useGameName = ReadBool(path, kStreamSection, L"UseGameName", true);
+    cardSignal = ReadInt(path, kCardSection, L"Signal", 0, 0, 2);
+    cardWidth = ReadInt(path, kCardSection, L"Width", 0, 0, 16384);
+    cardHeight = ReadInt(path, kCardSection, L"Height", 0, 0, 16384);
+    if (auto title = ReadString(path, kCardSection, L"Title"); !title.empty())
+        cardTitle = title;
+    cardAudio = ReadString(path, kCardSection, L"Audio");
     audioEnabled = ReadBool(path, kAudioSection, L"Enabled", true);
     audioMode = ReadInt(path, kAudioSection, L"Mode", 0, 0, 1);
     audioDevice = ReadString(path, kAudioSection, L"Device");
@@ -91,6 +98,11 @@ void Settings::Save(std::wstring path) const
     Write(path, kStreamSection, L"OutputOnHdrDisplay", outputOnHdrDisplay);
     Write(path, kStreamSection, L"HidePanelFromCapture", hidePanelFromCapture);
     Write(path, kStreamSection, L"UseGameName", useGameName);
+    Write(path, kCardSection, L"Signal", cardSignal);
+    Write(path, kCardSection, L"Width", cardWidth);
+    Write(path, kCardSection, L"Height", cardHeight);
+    WritePrivateProfileStringW(kCardSection, L"Title", cardTitle.c_str(), path.c_str());
+    WritePrivateProfileStringW(kCardSection, L"Audio", cardAudio.c_str(), path.c_str());
     Write(path, kAudioSection, L"Enabled", audioEnabled);
     Write(path, kAudioSection, L"Mode", audioMode);
     WritePrivateProfileStringW(kAudioSection, L"Device", audioDevice.c_str(), path.c_str());

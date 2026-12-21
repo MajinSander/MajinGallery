@@ -12,6 +12,7 @@ App::App() = default;
 App::~App()
 {
     m_capture.reset();
+    m_card.reset();
     m_panel.reset();
     if (m_frameEvent)
         CloseHandle(m_frameEvent);
@@ -60,7 +61,7 @@ void App::RefreshDisplayInfo()
     UpdateOutputLevel();
 
     float oldWhite = EffectiveWhite(), oldPeak = EffectivePeak();
-    m_display = QueryDisplay(monitor);
+    m_display = m_card ? CardDisplay(EnumerateDisplays(), m_card->Hdr()) : QueryDisplay(monitor);
 
     // The Windows "SDR content brightness" slider may have moved.
     if (oldWhite != EffectiveWhite() || oldPeak != EffectivePeak())
@@ -95,7 +96,23 @@ void App::UpdateAudio()
     DWORD target = 0;
     if (settings.audioMode == 0 && m_sourceWindow)
         GetWindowThreadProcessId(m_sourceWindow, &target);
-    m_audio.Configure(settings.audioEnabled && m_capture != nullptr, settings.audioDevice, target);
+    AudioPassthrough::Card card;
+    if (m_card)
+    {
+        card.name = m_cardDevice.name;
+        card.endpoint = settings.cardAudio;
+        // Unless one was picked by hand: the card's own sound, or the recording
+        // device named after it. Never a guess, it could be a microphone.
+        if (card.endpoint.empty())
+        {
+            card.feed = m_card->Audio();
+            for (const auto& d : AudioPassthrough::EnumerateInputDevices())
+                if (!card.feed && card.endpoint.empty() &&
+                    WindowUtil::Lower(d.name).find(WindowUtil::Lower(m_cardDevice.name)) != std::wstring::npos)
+                    card.endpoint = d.id;
+        }
+    }
+    m_audio.Configure(settings.audioEnabled && (m_capture || m_card), settings.audioDevice, target, card);
 }
 
 void App::StartCapture(winrt::Windows::Graphics::Capture::GraphicsCaptureItem const& item)
@@ -107,17 +124,23 @@ void App::StartCapture(winrt::Windows::Graphics::Capture::GraphicsCaptureItem co
         [frameEvent] { SetEvent(frameEvent); },
         [panel] { PostMessageW(panel, Panel::WM_APP_SOURCE_CLOSED, 0, 0); });
 
+    auto size = item.Size();
+    BeginStream(UINT(size.Width), UINT(size.Height));
+}
+
+// What every source needs once it's running.
+void App::BeginStream(UINT width, UINT height)
+{
     m_lastError.clear();
-    m_contentIsHdr = false;
+    m_contentIsHdr = m_card && m_card->Hdr();
     m_framesThisSecond = 0;
     m_fps = 0.f;
     m_fpsWindowStart = steady_clock::now();
     RefreshDisplayInfo();
 
-    auto size = item.Size();
     m_output.SetVisible(true);
     PlaceOutputOnHdrDisplay();
-    m_output.SizeToSource(UINT(size.Width), UINT(size.Height));
+    m_output.SizeToSource(width, height);
     UpdateStreamTitle();
     UpdateAudio();
     WriteStatus();
@@ -151,6 +174,8 @@ void App::UpdateStreamTitle()
     std::wstring title = L"MajinStream";
     if (settings.useGameName && m_sourceWindow && !m_sourceName.empty())
         title = m_sourceName;
+    if (settings.useGameName && m_card && !settings.cardTitle.empty())
+        title = settings.cardTitle;
     if (title != m_streamTitle)
     {
         m_streamTitle = title;
@@ -195,9 +220,53 @@ void App::CaptureWindow(HWND window, const std::wstring& name)
     }
 }
 
+void App::CaptureCard(const CardDevice& device)
+{
+    StopCapture();
+    std::string report;
+    try
+    {
+        HANDLE frameEvent = m_frameEvent;
+        CardRequest request{ CardSignal(settings.cardSignal), UINT(settings.cardWidth), UINT(settings.cardHeight) };
+        m_card = std::make_unique<CardCapture>(device, request, [frameEvent] { SetEvent(frameEvent); }, m_panel->Hwnd(), Panel::WM_APP_CARD_EVENT, &report);
+        m_cardDevice = device;
+        m_sourceName = device.name;
+        BeginStream(m_card->Mode().width, m_card->Mode().height);
+    }
+    catch (winrt::hresult_error const& e)
+    {
+        StopCapture(L"No se ha podido abrir la capturadora. " + std::wstring(e.message()));
+    }
+    WriteCardReport(report);
+}
+
+void App::OnCardEvent()
+{
+    if (m_card && m_card->Lost())
+        StopCapture(L"La capturadora se ha desconectado.");
+}
+
+// %APPDATA%\MajinStream\capturadora.txt: what the card offered and what was
+// picked, to find out why one doesn't work.
+void App::WriteCardReport(const std::string& report)
+{
+    PWSTR appData = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)))
+    {
+        std::wstring path = std::wstring(appData) + L"\\MajinStream\\capturadora.txt";
+        winrt::file_handle file{ CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr) };
+        DWORD written = 0;
+        if (file)
+            WriteFile(file.get(), report.data(), DWORD(report.size()), &written, nullptr);
+    }
+    CoTaskMemFree(appData);
+}
+
 void App::StopCapture(const std::wstring& error)
 {
     m_capture.reset();
+    m_card.reset();
+    m_cardDevice = {};
     m_demo = false;
     m_demoFrame = nullptr;
     m_sourceMonitor = nullptr;
@@ -208,6 +277,7 @@ void App::StopCapture(const std::wstring& error)
     m_lastError = error;
     m_fps = 0.f;
     m_tonemapper.Clear();
+    m_cardConverter.Clear();
     RefreshDisplayInfo();
     m_output.Present(m_tonemapper);
     UpdateStreamTitle();
@@ -240,6 +310,15 @@ void App::HandleCommands(const std::vector<std::wstring>& args)
             if (HWND game = WindowUtil::FindGameWindow(*exe); game && game != m_sourceWindow)
                 CaptureWindow(game, WindowUtil::WindowTitle(game));
         }
+        else if (auto card = value(arg, L"--card="))
+        {
+            for (const auto& device : CardCapture::Enumerate())
+                if (WindowUtil::Lower(device.name).find(WindowUtil::Lower(*card)) != std::wstring::npos)
+                {
+                    CaptureCard(device);
+                    break;
+                }
+        }
         else if (auto index = value(arg, L"--display="))
         {
             auto displays = EnumerateDisplays();
@@ -269,9 +348,10 @@ void App::WriteStatus()
     char buf[2048];
     snprintf(buf, sizeof(buf),
              "{\"capturing\":%s,\"source\":\"%s\",\"exe\":\"%s\",\"streamTitle\":\"%s\",\"hdrContent\":%s,"
-             "\"whiteNits\":%.0f,\"peakNits\":%.0f,\"fps\":%.0f,\"error\":\"%s\",\"pid\":%lu}",
+             "\"whiteNits\":%.0f,\"peakNits\":%.0f,\"measuredPeakNits\":%.0f,\"fps\":%.0f,\"error\":\"%s\",\"pid\":%lu}",
              Capturing() ? "true" : "false", escape(m_sourceName).c_str(), escape(m_sourceExe).c_str(),
-             escape(m_streamTitle).c_str(), m_contentIsHdr ? "true" : "false", EffectiveWhite(), EffectivePeak(), m_fps,
+             escape(m_streamTitle).c_str(), m_contentIsHdr ? "true" : "false", EffectiveWhite(), EffectivePeak(),
+             std::max(m_tonemapper.MeasuredPeakNits(), 0.f), m_fps,
              escape(m_lastError).c_str(), GetCurrentProcessId());
     if (buf == m_lastStatus)
         return;
@@ -297,10 +377,26 @@ void App::WriteStatus()
 
 void App::ProcessFrame()
 {
-    if (!m_capture)
+    if (!m_capture && !m_card)
         return;
     try
     {
+        if (m_card)
+        {
+            const CardFrame* card = m_card->TakeFrame();
+            ID3D11Texture2D* picture = card ? m_cardConverter.Convert(*card) : nullptr;
+            if (!picture)
+                return;
+            if (card->hdr != m_contentIsHdr)
+            {
+                m_contentIsHdr = card->hdr; // The console switched
+                RefreshDisplayInfo();
+            }
+            m_tonemapper.Process(picture, card->width, card->height, Params());
+            m_output.Present(m_tonemapper);
+            ++m_framesThisSecond;
+            return;
+        }
         auto frame = m_capture->TryGetLatestFrame();
         if (!frame)
             return;
@@ -381,6 +477,7 @@ int App::Run(HINSTANCE instance, int showCmd, const std::wstring& screenshotPath
     settings.Load();
     m_gpu.Init();
     m_tonemapper.Init(m_gpu);
+    m_cardConverter.Init(m_gpu);
     m_frameEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
     m_panel = std::make_unique<Panel>(*this);

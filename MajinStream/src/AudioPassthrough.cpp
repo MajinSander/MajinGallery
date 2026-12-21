@@ -57,10 +57,14 @@ namespace
         return f;
     }
 
-    // Loopback capture of one process and everything it spawned.
+    // The card's place in the capture list, where apps go by process id.
+    constexpr DWORD kCardSource = 0;
+
+    // Loopback capture of one process and everything it spawned, or of a capture card.
     struct ProcessCapture
     {
         DWORD pid = 0;
+        std::shared_ptr<AudioFeed> feed; // Set for a card whose driver hands us the sound
         winrt::com_ptr<IAudioClient> client;
         winrt::com_ptr<IAudioCaptureClient> capture;
         winrt::handle event{ CreateEventW(nullptr, FALSE, FALSE, nullptr) };
@@ -98,6 +102,29 @@ namespace
             if (now - lastPacketAt < 3000)
                 return L"getting only silence";
             return L"no data from Windows";
+        }
+
+        bool StartCard(IMMDeviceEnumerator* enumerator, const AudioPassthrough::Card& card)
+        {
+            pid = kCardSource;
+            feed = card.feed;
+            if (feed)
+            {
+                feed->Take(); // Skip what piled up before we were listening
+                return true;
+            }
+            if (!Check(card.endpoint.empty() ? E_NOTFOUND : S_OK, L"no encuentro su sonido; elígelo en Audio > Ajustes manuales"))
+                return false;
+            winrt::com_ptr<IMMDevice> device;
+            if (!Check(enumerator->GetDevice(card.endpoint.c_str(), device.put()), L"Open recording device") ||
+                !Check(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void()), L"Activate recording device"))
+                return false;
+            WAVEFORMATEX format = PcmFormat();
+            DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | AUDCLNT_STREAMFLAGS_NOPERSIST;
+            if (!Check(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kBufferDuration * 5, 0, &format, nullptr), L"Initialize recording") ||
+                !Check(client->GetService(IID_PPV_ARGS(capture.put())), L"Get capture service"))
+                return false;
+            return Check(client->Start(), L"Start recording");
         }
 
         bool Start(DWORD processId)
@@ -143,9 +170,19 @@ namespace
 
         void Drain()
         {
+            if (feed)
+            {
+                auto samples = feed->Take();
+                if (!samples.empty())
+                    lastPacketAt = GetTickCount64();
+                if (std::any_of(samples.begin(), samples.end(), [](float v) { return v != 0.f; }))
+                    lastSoundAt = lastPacketAt;
+                queue.insert(queue.end(), samples.begin(), samples.end());
+            }
+
             // Read packets until the buffer is empty. GetBuffer is used directly
             // rather than GetNextPacketSize, which some builds report as 0.
-            for (int guard = 0; guard < 64; ++guard)
+            for (int guard = 0; capture && guard < 64; ++guard)
             {
                 BYTE* data = nullptr;
                 UINT32 frames = 0;
@@ -300,16 +337,16 @@ void AudioPassthrough::Shutdown()
         m_thread.join();
 }
 
-std::vector<AudioPassthrough::Device> AudioPassthrough::EnumerateOutputDevices()
+static std::vector<AudioPassthrough::Device> EnumerateDevices(EDataFlow flow)
 {
-    std::vector<Device> result;
+    std::vector<AudioPassthrough::Device> result;
     winrt::com_ptr<IMMDeviceEnumerator> enumerator;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(enumerator.put()))))
         return result;
 
     std::wstring defaultId;
     winrt::com_ptr<IMMDevice> defaultDevice;
-    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, defaultDevice.put())))
+    if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(flow, eConsole, defaultDevice.put())))
     {
         LPWSTR id = nullptr;
         if (SUCCEEDED(defaultDevice->GetId(&id)))
@@ -318,7 +355,7 @@ std::vector<AudioPassthrough::Device> AudioPassthrough::EnumerateOutputDevices()
     }
 
     winrt::com_ptr<IMMDeviceCollection> devices;
-    if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, devices.put())))
+    if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, devices.put())))
         return result;
     UINT count = 0;
     devices->GetCount(&count);
@@ -327,7 +364,7 @@ std::vector<AudioPassthrough::Device> AudioPassthrough::EnumerateOutputDevices()
         winrt::com_ptr<IMMDevice> device;
         if (FAILED(devices->Item(i, device.put())))
             continue;
-        Device d;
+        AudioPassthrough::Device d;
         LPWSTR id = nullptr;
         if (SUCCEEDED(device->GetId(&id)))
             d.id = id;
@@ -348,9 +385,19 @@ std::vector<AudioPassthrough::Device> AudioPassthrough::EnumerateOutputDevices()
     return result;
 }
 
-void AudioPassthrough::Configure(bool enabled, const std::wstring& deviceId, DWORD targetProcess)
+std::vector<AudioPassthrough::Device> AudioPassthrough::EnumerateOutputDevices()
 {
-    Config config{ enabled, deviceId, targetProcess };
+    return EnumerateDevices(eRender);
+}
+
+std::vector<AudioPassthrough::Device> AudioPassthrough::EnumerateInputDevices()
+{
+    return EnumerateDevices(eCapture);
+}
+
+void AudioPassthrough::Configure(bool enabled, const std::wstring& deviceId, DWORD targetProcess, const Card& card)
+{
+    Config config{ enabled, deviceId, targetProcess, card };
     std::lock_guard lock(m_mutex);
     if (config == m_config)
         return;
@@ -517,7 +564,8 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
             volume->SetMasterVolume(1.f, nullptr);
             volume->SetMute(FALSE, nullptr);
 
-            std::set<DWORD> wanted = config.targetProcess ? std::set<DWORD>{ config.targetProcess } : AudioProcesses();
+            const bool card = !config.card.name.empty();
+            std::set<DWORD> wanted = card ? std::set<DWORD>{ kCardSource } : config.targetProcess ? std::set<DWORD>{ config.targetProcess } : AudioProcesses();
             std::erase_if(failed, [&](auto& kv) { return !wanted.count(kv.first); });
             std::erase_if(captures, [&](auto& kv) {
                 if (!wanted.count(kv.first))
@@ -535,7 +583,7 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
                 if (captures.count(pid) || (failure != failed.end() && now < failure->second.retryAt))
                     continue;
                 auto capture = std::make_unique<ProcessCapture>();
-                if (capture->Start(pid))
+                if (card ? capture->StartCard(enumerator.get(), config.card) : capture->Start(pid))
                 {
                     captures.emplace(pid, std::move(capture));
                     failed.erase(pid);
@@ -544,17 +592,18 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
                     failed[pid] = { capture->Health(), GetTickCount64() + 5000 };
             }
 
+            auto sourceName = [&](DWORD pid) { return card ? config.card.name : ExeName(pid); };
             std::vector<std::wstring> sources;
             for (auto& kv : captures)
             {
-                std::wstring name = ExeName(kv.first);
+                std::wstring name = sourceName(kv.first);
                 auto health = kv.second->Health();
                 if (!health.empty())
                     name += L" (" + health + L")";
                 sources.push_back(std::move(name));
             }
             for (const auto& [pid, failure] : failed)
-                sources.push_back(ExeName(pid) + L" (" + failure.reason + L"; retrying)");
+                sources.push_back(sourceName(pid) + L" (" + failure.reason + L"; retrying)");
             std::lock_guard lock(m_mutex);
             m_status.running = !captures.empty();
             m_status.error.clear();

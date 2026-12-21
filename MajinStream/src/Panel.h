@@ -14,6 +14,7 @@ class Panel
 {
 public:
     static constexpr UINT WM_APP_SOURCE_CLOSED = WM_APP + 1;
+    static constexpr UINT WM_APP_CARD_EVENT = WM_APP + 2;
 
     explicit Panel(App& app);
     ~Panel();
@@ -55,6 +56,7 @@ private:
     void DrawHeader();
     void DrawPreview(float width, float height);
     void DrawSources(float width, float height);
+    void DrawCardOptions();
     void DrawPicture(float width);
     void DrawAudio(float width);
     void DrawDisplays(float width);
@@ -85,16 +87,19 @@ private:
     ImFont* m_fontIcon = nullptr;
     ImFont* m_fontHeroIcon = nullptr;
 
-    int m_sourceTab = 0;   // 0 = windows, 1 = displays
+    int m_sourceTab = 0;   // 0 = windows, 1 = displays, 2 = capture cards
     int m_settingsTab = 0; // 0 = picture, 1 = audio, 2 = displays, 3 = options
     bool m_showAdvanced = false;
     bool m_showAdvancedAudio = false;
     std::vector<AudioPassthrough::Device> m_audioDevices;
+    std::vector<AudioPassthrough::Device> m_audioInputs;
     std::vector<DisplayInfo> m_displays;
+    std::vector<CardDevice> m_cards;
     std::vector<WindowEntry> m_windows;
     // Picked in the list; streaming starts with the button.
     HWND m_selectedWindow = nullptr;
     HMONITOR m_selectedDisplay = nullptr;
+    std::wstring m_selectedCard; // Its path
     bool m_refreshPending = false; // List the sources again before the next frame
     std::chrono::steady_clock::time_point m_lastRender{};
     std::wstring m_screenshotPath;

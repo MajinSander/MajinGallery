@@ -35,6 +35,9 @@ aparte: cada uno funciona solo y pueden comunicarse entre sí.
 - **Colores fuera de sRGB recogidos, no recortados.** Lo que tu monitor HDR muestra
   más allá de sRGB se mete dentro de forma suave, sin cambiar el tono, en vez de
   recortarse por canal. Los colores vivos que ya caben en sRGB casi no se tocan.
+- **También consolas.** Lee capturadoras (Elgato y similares) directamente, en HDR si la
+  tarjeta lo da en P010, y les aplica la misma conversión que a los juegos del PC. El
+  sonido de la consola va con el stream igual que el de un juego.
 - **El nombre del juego en Discord.** La ventana de salida se llama como el juego, así
   que en Discord aparece su nombre y no el del programa.
 - **Tú eliges qué transmites, cada vez.** Seleccionas la ventana y pulsas
@@ -70,6 +73,16 @@ aparte: cada uno funciona solo y pueden comunicarse entre sí.
 3. En Discord, comparte pantalla, abre **Aplicaciones** y elige la ventana con el
    nombre del juego y el icono de MajinStream (no la del juego, ni *MajinStream ·
    Ajustes*). Activa **Sonido**.
+
+### PS5 u otra consola por capturadora
+
+1. Cierra Elgato Studio, OBS o lo que esté usando la capturadora.
+2. En *Fuente > Capturadoras*, elígela y pulsa **Transmitir**.
+3. Si los colores salen apagados o quemados, cambia *Señal de la capturadora* a HDR o
+   SDR, lo que esté mandando la consola.
+4. En Discord, comparte la ventana con el nombre que hayas puesto (*PS5* al principio).
+
+Lo que se encontró en la tarjeta queda en `%APPDATA%\MajinStream\capturadora.txt`.
 
 ### Consejos
 
@@ -108,6 +121,7 @@ la copia que ya está abierta:
 | Opción | Qué hace |
 | --- | --- |
 | `--game=juego.exe` | Captura ese juego, si está abierto |
+| `--card=nombre` | Captura la capturadora cuyo nombre contiene ese texto |
 | `--display=N` | Captura la pantalla N (empezando en 1) |
 | `--stop` | Para la captura |
 | `--status` | Actualiza `status.json` ahora |
@@ -117,7 +131,7 @@ la copia que ya está abierta:
 
 El estado se escribe en `%APPDATA%\MajinStream\status.json` al empezar, al parar, al
 detectar HDR y con cada opción de la tabla:
-`capturing`, `source`, `exe`, `streamTitle`, `hdrContent`, `whiteNits`, `peakNits`,
+`capturing`, `source`, `exe`, `streamTitle`, `hdrContent`, `whiteNits`, `peakNits`, `measuredPeakNits`,
 `fps`, `error` y `pid`.
 
 ## Cómo funciona

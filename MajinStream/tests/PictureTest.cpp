@@ -1,4 +1,5 @@
 // Runs the real conversion on known colours and checks the 8-bit result viewers get.
+#include "CardFrame.h"
 #include "Picture.h"
 
 #include <DirectXPackedVector.h>
@@ -260,6 +261,140 @@ namespace
         Check(after < before - 20, "a settings change applies to a still picture", std::to_string(before) + " to " + std::to_string(after));
     }
 
+    float ToPq(float nits)
+    {
+        float y = std::pow(std::clamp(nits / 10000.f, 0.f, 1.f), 2610.f / 16384.f);
+        return std::pow((3424.f / 4096.f + 2413.f / 128.f * y) / (1.f + 2392.f / 128.f * y), 2523.f / 32.f);
+    }
+
+    // What a console sends for BT.709 light: BT.2020 primaries, PQ, limited-range P010.
+    std::array<int, 3> ToHdr10(const Rgb& c)
+    {
+        float r = ToPq(0.627404f * c[0] + 0.329283f * c[1] + 0.043313f * c[2]);
+        float g = ToPq(0.069097f * c[0] + 0.919540f * c[1] + 0.011362f * c[2]);
+        float b = ToPq(0.016391f * c[0] + 0.088013f * c[1] + 0.895595f * c[2]);
+        float y = 0.2627f * r + 0.678f * g + 0.0593f * b;
+        return { int(std::lround(64 + 876 * y)), int(std::lround(512 + 896 * (b - y) / 1.8814f)), int(std::lround(512 + 896 * (r - y) / 1.4746f)) };
+    }
+
+    std::array<int, 3> ToSdrVideo(const Codes& c)
+    {
+        float r = c[0] / 255.f, g = c[1] / 255.f, b = c[2] / 255.f;
+        float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        return { int(std::lround(16 + 219 * y)), int(std::lround(128 + 224 * (b - y) / 1.8556f)), int(std::lround(128 + 224 * (r - y) / 1.5748f)) };
+    }
+
+    // One 16x16 block per colour, left to right, with padding after each row.
+    CardFrame CardPicture(CardFormat format, const std::vector<std::array<int, 3>>& yuv)
+    {
+        CardFrame f;
+        f.format = format;
+        f.width = UINT(yuv.size()) * 16;
+        f.height = 16;
+        f.stride = f.width * (format == CardFormat::NV12 ? 1 : 2) + 32;
+        f.data.assign(CardFrameBytes(format, f.stride, f.height), 0xFF);
+        auto put = [&](size_t offset, int value) {
+            if (format == CardFormat::P010)
+            {
+                uint16_t v = uint16_t(value << 6);
+                memcpy(&f.data[offset], &v, 2);
+            }
+            else
+                f.data[offset] = uint8_t(value);
+        };
+        const size_t bytes = format == CardFormat::P010 ? 2 : 1;
+        for (UINT y = 0; y < f.height; ++y)
+            for (UINT x = 0; x < f.width; ++x)
+            {
+                const auto& c = yuv[x / 16];
+                if (format == CardFormat::YUY2)
+                {
+                    put(size_t(y) * f.stride + x * 2, c[0]);
+                    put(size_t(y) * f.stride + x * 2 + 1, c[x % 2 ? 2 : 1]);
+                    continue;
+                }
+                put(size_t(y) * f.stride + x * bytes, c[0]);
+                if (y < f.height / 2)
+                    put(size_t(f.height + y) * f.stride + x * bytes, c[x % 2 ? 2 : 1]);
+            }
+        return f;
+    }
+
+    std::vector<Codes> StreamCard(const Gpu& gpu, const CardFrame& frame)
+    {
+        CardConverter converter;
+        converter.Init(gpu);
+        Tonemapper tonemapper;
+        tonemapper.Init(gpu);
+        // The same monitor data as for a PC game.
+        auto display = frame.hdr ? CardDisplay({ HdrMonitor() }, true) : CardDisplay({ HdrMonitor() }, false);
+        tonemapper.Process(converter.Convert(frame), frame.width, frame.height, PictureParams(Settings{}, display, frame.hdr));
+        auto all = Output(gpu, tonemapper);
+        std::vector<Codes> centers;
+        for (UINT x = 8; x < frame.width; x += 16)
+            centers.push_back(all[size_t(8) * frame.width + x]);
+        return centers;
+    }
+
+    void ConsoleHdrMatchesPcHdr(const Gpu& gpu)
+    {
+        const std::vector<Rgb> colors = { { 0, 0, 0 }, { 5, 5, 5 }, { 50, 50, 50 }, { 203, 203, 203 }, { 600, 600, 600 }, { 1000, 1000, 1000 },
+                                          { 140, 10, 10 }, { 20, 120, 30 }, { 15, 30, 150 }, { 180, 110, 80 }, { 800, 500, 150 } };
+        std::vector<std::array<int, 3>> yuv;
+        for (const auto& c : colors)
+            yuv.push_back(ToHdr10(c));
+        auto frame = CardPicture(CardFormat::P010, yuv);
+        frame.hdr = true;
+        auto card = StreamCard(gpu, frame);
+        auto pc = Convert(gpu, colors, PictureParams(Settings{}, HdrMonitor(), true));
+        int worst = 0;
+        std::string where;
+        for (size_t i = 0; i < colors.size(); ++i)
+            for (int c = 0; c < 3; ++c)
+                if (int d = std::abs(card[i][c] - pc[i][c]); d > worst)
+                {
+                    worst = d;
+                    where = Text(pc[i]) + " on PC, " + Text(card[i]) + " from the console";
+                }
+        // 10-bit video rounds, most visibly in dark channels of vivid colours.
+        Check(worst <= 4, "a console's HDR looks like a PC game's HDR", std::to_string(worst) + " " + where);
+    }
+
+    void ConsoleSdrIsUnchanged(const Gpu& gpu)
+    {
+        std::vector<Codes> colors;
+        for (int v : { 0, 16, 60, 128, 200, 255 })
+            colors.push_back({ v, v, v });
+        for (Codes c : { Codes{ 200, 40, 40 }, Codes{ 40, 180, 60 }, Codes{ 50, 60, 220 }, Codes{ 224, 172, 105 } })
+            colors.push_back(c);
+        std::vector<std::array<int, 3>> yuv;
+        for (const auto& c : colors)
+            yuv.push_back(ToSdrVideo(c));
+        for (CardFormat format : { CardFormat::NV12, CardFormat::YUY2 })
+        {
+            auto out = StreamCard(gpu, CardPicture(format, yuv));
+            int worst = 0;
+            for (size_t i = 0; i < colors.size(); ++i)
+                for (int c = 0; c < 3; ++c)
+                    worst = std::max(worst, std::abs(out[i][c] - colors[i][c]));
+            Check(worst <= 2, format == CardFormat::NV12 ? "a console's SDR is unchanged (NV12)" : "a console's SDR is unchanged (YUY2)", std::to_string(worst));
+        }
+    }
+
+    // The list a 4K60 Pro MK.2 gives for a PS5 at 1440p.
+    void CardModesArePicked()
+    {
+        const std::vector<CardMode> modes = { { 2560, 1440, 60.f, CardFormat::YUY2 }, { 1920, 1080, 60.f, CardFormat::YUY2 },
+                                              { 1920, 1080, 50.f, CardFormat::YUY2 }, { 2560, 1440, 60.f, CardFormat::NV12 },
+                                              { 2560, 1440, 60.f, CardFormat::P010 } };
+        const CardMode& current = modes[0];
+        Check(PickCardMode(modes, current, CardSignal::Auto, 0, 0) == 4, "Automatic takes the HDR format at the console's size");
+        Check(PickCardMode(modes, current, CardSignal::Hdr, 0, 0) == 4, "HDR takes the HDR format");
+        Check(PickCardMode(modes, current, CardSignal::Sdr, 0, 0) == 3, "SDR takes an 8-bit format");
+        Check(PickCardMode(modes, current, CardSignal::Auto, 1920, 1080) == 1, "a chosen size is used at its highest rate");
+        Check(PickCardMode({ modes[0] }, current, CardSignal::Hdr, 0, 0) == -1, "HDR without the HDR format is refused");
+    }
+
     void OldDefaultsAreUpgraded()
     {
         wchar_t dir[MAX_PATH] = {};
@@ -296,6 +431,9 @@ int main()
         VividnessAddsColor(gpu);
         PaddingIsIgnored(gpu);
         SettingsApplyWithoutANewFrame(gpu);
+        ConsoleHdrMatchesPcHdr(gpu);
+        ConsoleSdrIsUnchanged(gpu);
+        CardModesArePicked();
         OldDefaultsAreUpgraded();
     }
     catch (winrt::hresult_error const& e)
