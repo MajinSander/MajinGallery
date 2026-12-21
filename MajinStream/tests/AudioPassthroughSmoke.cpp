@@ -235,21 +235,18 @@ int wmain(int argc, wchar_t** argv)
 
         TestRanking();
 
-        // VB-Cable's two outputs share one stream: while the tone plays on one, the
+        // VB-Cable's two outputs share one stream: while something plays on one, the
         // other can't be opened. That one stands in for a blocked device.
-        std::wstring listening, silent, blocked;
-        const auto devices = AudioPassthrough::EnumerateOutputDevices();
-        auto isCable = [](const AudioPassthrough::Device& d) { return d.name.find(L"VB-Audio") != std::wstring::npos; };
-        bool listeningOnCable = false;
-        for (const auto& d : devices)
+        std::wstring listening, silent, sibling;
+        for (const auto& d : AudioPassthrough::EnumerateOutputDevices())
+        {
             if (d.isDefault)
-            {
                 listening = d.id;
-                listeningOnCable = isCable(d);
-            }
-        for (const auto& d : devices)
-            if (!d.isDefault)
-                (listeningOnCable && isCable(d) ? blocked : silent) = d.id;
+            else if (d.name.find(L"CABLE In 16ch") != std::wstring::npos)
+                sibling = d.id;
+            else
+                silent = d.id;
+        }
         if (listening.empty() || silent.empty())
         {
             PrintOutputs();
@@ -289,11 +286,13 @@ int wmain(int argc, wchar_t** argv)
             const DWORD a = ExitCode(automatic, 5000), b = ExitCode(onDefault, 5000);
             Expect((a == 0 || a == 2) && (b == 0 || b == 2), "it finds a silent output or says there is none");
         }
-        if (!blocked.empty())
+        if (!sibling.empty())
         {
-            Child relay(relayArgs(blocked, 2500));
+            Child holder(L"--source \"" + silent + L"\"");
+            Sleep(1000);
+            Child relay(relayArgs(sibling, 2500));
             const DWORD code = ExitCode(relay, 6000);
-            Expect((code == 0 || code == 2) && !Muted(blocked), "an output that can't be opened is skipped and left as it was");
+            Expect((code == 0 || code == 2) && !Muted(sibling), "an output that can't be opened is skipped and left as it was");
         }
         {
             Child relay(relayArgs(silent, 30000));
