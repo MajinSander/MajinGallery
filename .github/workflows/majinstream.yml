@@ -62,8 +62,8 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure -V
 
-  # Colores medidos en la salida real del shader y una captura de ventana de principio a fin.
-  video:
+  # Colores medidos en la salida real del shader.
+  picture:
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -77,18 +77,12 @@ jobs:
       - name: Build
         run: |
           cmake -S . -B build -A x64 -DMAJINSTREAM_PICTURE_TESTS=ON
-          cmake --build build --config Release --parallel
+          cmake --build build --config Release --target PictureTest --parallel
 
-      - name: Picture
+      - name: Test
         run: ctest --test-dir build -C Release --output-on-failure -V
 
-      - name: Capture
-        if: always()
-        timeout-minutes: 3
-        run: ./tests/CaptureSmoke.ps1 -Exe build/Release/MajinStream.exe
-
   build:
-    needs: [audio, video]
     runs-on: windows-latest
     defaults:
       run:
@@ -125,9 +119,33 @@ jobs:
           path: MajinStream/ui-screenshot.png
           if-no-files-found: ignore
 
+      - name: Capture test
+        timeout-minutes: 3
+        run: ./tests/CaptureSmoke.ps1 -Exe build/Release/MajinStream.exe
+
+  publish:
+    needs: [audio, picture, build]
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: MajinStream
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: MajinStream
+          path: MajinStream/dist
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ui-screenshot
+          path: MajinStream/dist
+
       - name: Version
         id: version
-        if: github.event_name == 'push'
         shell: pwsh
         run: |
           $m = Select-String -Path CMakeLists.txt -Pattern 'project\(MajinStream VERSION ([0-9.]+)'
@@ -136,7 +154,6 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Publish pre-release
-        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
@@ -146,5 +163,5 @@ jobs:
           prerelease: true
           fail_on_unmatched_files: false
           files: |
-            MajinStream/build/Release/MajinStream.exe
-            MajinStream/ui-screenshot.png
+            MajinStream/dist/MajinStream.exe
+            MajinStream/dist/ui-screenshot.png

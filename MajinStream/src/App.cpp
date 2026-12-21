@@ -266,13 +266,13 @@ void App::WriteStatus()
         }
         return out;
     };
-    char buf[1024];
+    char buf[2048];
     snprintf(buf, sizeof(buf),
              "{\"capturing\":%s,\"source\":\"%s\",\"exe\":\"%s\",\"streamTitle\":\"%s\",\"hdrContent\":%s,"
-             "\"whiteNits\":%.0f,\"peakNits\":%.0f,\"fps\":%.0f,\"pid\":%lu}",
+             "\"whiteNits\":%.0f,\"peakNits\":%.0f,\"fps\":%.0f,\"error\":\"%s\",\"pid\":%lu}",
              Capturing() ? "true" : "false", escape(m_sourceName).c_str(), escape(m_sourceExe).c_str(),
              escape(m_streamTitle).c_str(), m_contentIsHdr ? "true" : "false", EffectiveWhite(), EffectivePeak(), m_fps,
-             GetCurrentProcessId());
+             escape(m_lastError).c_str(), GetCurrentProcessId());
     if (buf == m_lastStatus)
         return;
     m_lastStatus = buf;

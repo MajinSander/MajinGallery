@@ -34,7 +34,7 @@ function Measure-Stream($name) {
   }
   $low = ($fps | Measure-Object -Minimum).Minimum
   if ($s.capturing -and $low -ge 15) { "PASS ${name}: fps $($fps -join ', ')" }
-  else { $script:failures++; "FAIL ${name}: capturing=$($s.capturing) source=$($s.source) fps $($fps -join ', ')" }
+  else { $script:failures++; "FAIL ${name}: capturing=$($s.capturing) source=$($s.source) error=$($s.error) fps $($fps -join ', ')" }
 }
 
 Remove-Item $statusPath -ErrorAction SilentlyContinue
