@@ -8,6 +8,16 @@ export interface Original {
   hdr: boolean;
   primaries?: string;
   transfer?: string;
+  /** Bits por canal (10/12 en AVIF HDR, 16 en PNG). */
+  bitDepth?: number;
+  /** Brillo máximo del contenido (nits), si la captura lo trae. */
+  maxCll?: number;
+  /** Brillo medio del fotograma más brillante (nits). */
+  maxFall?: number;
+  /** Pico del monitor de masterización (nits). */
+  masteringMax?: number;
+  /** false si ni Chromium ni ffmpeg lo pueden leer (JPEG XR). */
+  viewable?: boolean;
 }
 
 /** Carpeta DASH de Steam: fragmentos chunk-streamN-XXXXX.m4s de `segDur` segundos. */
@@ -234,7 +244,8 @@ declare global {
         startDrag(id: string, which?: 'orig'): void;
         saveFrame(id: string, t: number, bytes: ArrayBuffer): Promise<{ file: string }>;
         revealFile(file: string): Promise<void>;
-        exportSdr(id: string): Promise<{ file: string }>;
+        exportSdr(id: string): Promise<{ file: string; peak: number }>;
+        exportHdr(id: string): Promise<{ file: string }>;
         trash(ids: string[]): Promise<number>;
         bursts(): Promise<Burst[]>;
       };

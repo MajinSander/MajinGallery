@@ -13,7 +13,7 @@
 - **Notas y marcadores propios.** Escribe una nota en cualquier captura o vídeo, y pon marcadores con texto en los vídeos con la tecla <kbd>B</kbd>.
 - **Fotograma a fotograma y corte exacto.** <kbd>,</kbd> y <kbd>.</kbd> mueven un fotograma. Con *Exacto* activado, el tramo se exporta justo desde el fotograma marcado, recodificado con la gráfica (NVENC, AMF o QSV) a calidad muy alta.
 - **Ráfagas.** Encuentra las capturas casi iguales hechas seguidas para que te quedes con la mejor. Las demás van a la papelera de Windows.
-- **HDR a SDR bien hecho.** Guarda una versión SDR de tus capturas HDR con más contraste y color que la JPG de Steam, para compartirla donde no entienden HDR.
+- **HDR a SDR fiel, o HDR nativo.** Para compartir donde no entienden HDR, guarda una versión SDR: los tonos medios quedan como en el original (203 nits = blanco del SDR) y las luces altas se comprimen hasta el pico real de cada captura, sin recortarlas ni perder color. Si quien lo recibe tiene pantalla HDR, exporta el original AVIF/PNG tal cual. En la información de la captura ves sus bits y su brillo (MaxCLL, masterización) si los trae.
 - **Comparador HDR/SDR.** Una línea deslizante enseña a un lado el original HDR y al otro la JPG de Steam (tecla <kbd>V</kbd>).
 - **Exporta a MP4 sin perder calidad.** Marca inicio y fin con <kbd>I</kbd> y <kbd>O</kbd> y pulsa *Exportar*. El vídeo se copia tal cual, sin recodificar, así que en segundos tienes un MP4 que puedes arrastrar a Discord o a cualquier sitio.
 - **Vista previa en la barra del vídeo.** Al pasar el ratón por la línea de tiempo se ve el fotograma de ese momento, así encuentras rápido la jugada.
@@ -114,6 +114,6 @@ MajinGallery indexes your Steam screenshots, clips and background recordings, gr
 - It includes a storage overview, favorites and albums, a controller-friendly TV mode and a tray icon with notifications.
 - It has a timeline with filters and search over your own notes and markers.
 - It steps through videos frame by frame and can export frame-exact cuts using GPU encoding.
-- It finds bursts of near-identical screenshots, exports HDR screenshots to a well tone-mapped SDR version, and compares HDR and SDR with a slider.
+- It finds bursts of near-identical screenshots, exports HDR screenshots either as the native HDR original or as a faithful SDR version tone-mapped to each screenshot's measured peak, and compares HDR and SDR with a slider.
 - It never locks Steam's files, so it is safe to use while Steam is open or recording. Moving media to Drive, the only action that deletes from Steam, waits until Steam is closed.
 - It updates itself from this repository's releases.

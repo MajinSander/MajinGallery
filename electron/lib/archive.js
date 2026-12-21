@@ -348,7 +348,7 @@ class Archiver extends EventEmitter {
         width: it.width,
         height: it.height,
         caption: it.caption,
-        original: it.original ? { ext: it.original.ext, format: it.original.format, hdr: it.original.hdr, primaries: it.original.primaries, transfer: it.original.transfer } : undefined,
+        original: it.original ? (({ file, size, ...rest }) => rest)(it.original) : undefined,
       };
       return entry;
     }
