@@ -50,6 +50,7 @@ try {
   Measure-Stream 'panel on screen'
   if ($Card) {
     Start-Process $Exe -ArgumentList "`"--card=$Card`"" -Wait
+    $game.Kill() # Drawn by the same CPU that stands in for the GPU here
     Measure-Stream 'capture card'
     if ($s.source -ne $Card) { $failures++; "FAIL the card is not the source: $($s.source)" }
     if ($s.hdrContent -and [Math]::Abs($s.measuredPeakNits - 600) -lt 15) { "PASS the card's HDR brightness is read: $($s.measuredPeakNits) nits" }
