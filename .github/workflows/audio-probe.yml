@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  cable:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -14,7 +14,7 @@ jobs:
         shell: cmd
         run: |
           for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          cl /nologo /std:c++20 /EHsc /utf-8 /permissive- /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /FIthread /FIpch.h /I MajinStream\src probe\probe.cpp /Fe:probe.exe
+          cl /nologo /std:c++20 /EHsc /utf-8 /permissive- /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /FIthread /FIpch.h /FIinitguid.h /I MajinStream\src probe\probe.cpp /Fe:probe.exe
       - name: Virtual cable
         continue-on-error: true
         run: |
@@ -25,6 +25,16 @@ jobs:
           $p = Start-Process vb\VBCABLE_Setup_x64.exe -ArgumentList '-i','-h' -PassThru; $p.WaitForExit(60000)
           Start-Sleep 5
           .\probe.exe
+  steam:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++20 /EHsc /utf-8 /permissive- /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /FIthread /FIpch.h /FIinitguid.h /I MajinStream\src probe\probe.cpp /Fe:probe.exe
       - name: Steam speakers
         continue-on-error: true
         run: |
