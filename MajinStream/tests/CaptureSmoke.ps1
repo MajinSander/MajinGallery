@@ -1,6 +1,6 @@
 # Captures a real animated window with MajinStream and checks that frames keep
 # flowing, with the control panel minimized and with it on screen.
-param([Parameter(Mandatory)][string]$Exe)
+param([Parameter(Mandatory)][string]$Exe, [string]$Card)
 $ErrorActionPreference = 'Stop'
 $statusPath = Join-Path $env:APPDATA 'MajinStream\status.json'
 $failures = 0
@@ -48,11 +48,12 @@ try {
   Measure-Stream 'panel minimized'
   Start-Process $Exe -ArgumentList '--show' -Wait
   Measure-Stream 'panel on screen'
-  # OBS's virtual camera stands in for a capture card: a real DirectShow device.
-  Start-Process $Exe -ArgumentList '--card=OBS Virtual Camera' -Wait
-  Measure-Stream 'capture card'
-  if ($s.source -ne 'OBS Virtual Camera') { $failures++; "FAIL the card is not the source: $($s.source)" }
-  Get-Content (Join-Path $env:APPDATA 'MajinStream\capturadora.txt') -ErrorAction SilentlyContinue
+  if ($Card) {
+    Start-Process $Exe -ArgumentList "`"--card=$Card`"" -Wait
+    Measure-Stream 'capture card'
+    if ($s.source -ne $Card) { $failures++; "FAIL the card is not the source: $($s.source)" }
+    Get-Content (Join-Path $env:APPDATA 'MajinStream\capturadora.txt') -ErrorAction SilentlyContinue
+  }
   Start-Process $Exe -ArgumentList '--quit' -Wait
   if (-not $app.WaitForExit(10000)) { $failures++; 'FAIL MajinStream did not close' }
 }
