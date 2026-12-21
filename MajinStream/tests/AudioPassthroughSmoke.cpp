@@ -17,11 +17,13 @@ namespace
             GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
             std::wstring command = L"\"" + std::wstring(path) + L"\" " + args;
             STARTUPINFOW startup{ sizeof(startup) };
-            startup.dwFlags = STARTF_USESHOWWINDOW;
+            startup.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+            startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+            startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
             startup.wShowWindow = SW_HIDE;
             PROCESS_INFORMATION info{};
             winrt::check_bool(CreateProcessW(nullptr, command.data(), nullptr, nullptr,
-                FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info));
+                TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &info));
             process.attach(info.hProcess);
             CloseHandle(info.hThread);
         }
@@ -239,6 +241,20 @@ int wmain(int argc, wchar_t** argv)
         if (listening.empty() || silent.empty())
             throw winrt::hresult_error(E_FAIL, L"The test needs a default output and another one");
         PrintOutputs();
+        {
+            auto volume = EndpointVolume(silent);
+            std::cout << "SetMute 0x" << std::hex << unsigned(volume->SetMute(TRUE, nullptr)) << std::dec << " read back:";
+            for (int i = 0; i < 6; ++i, Sleep(50))
+                std::cout << ' ' << Muted(silent);
+            volume->SetMute(FALSE, nullptr);
+            std::cout << std::endl;
+            auto enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
+            auto lease = SilentOutput::Acquire(enumerator.get(), silent, {});
+            std::cout << "lease=" << (lease != nullptr);
+            if (lease)
+                std::cout << " muted=" << lease->Muted() << " free=" << lease->Free(enumerator.get());
+            std::cout << std::endl;
+        }
         EndpointVolume(silent)->SetMute(FALSE, nullptr);
 
         Child source(L"--source");
