@@ -51,8 +51,6 @@ public:
     void CaptureMonitor(const DisplayInfo& display);
     void CaptureWindow(HWND window, const std::wstring& name);
     void StopCapture(const std::wstring& error = {});
-    // Stop pressed by the user: don't capture the same game again until it restarts.
-    void StopCaptureByUser();
     void OnSourceClosed();
 
     // Command-line options, from this launch or forwarded by a second launch
@@ -61,6 +59,9 @@ public:
 
     // Call after changing `settings`: saves them and applies them right away.
     void ApplySettings();
+    // Reads the HDR state, SDR brightness and EDID of the display the game is on.
+    // Runs at launch, when streaming starts, when Windows reports a display
+    // change and from the Refresh button, never on a timer.
     void RefreshDisplayInfo();
     // Windows is shutting down: give the silent output back before we are killed.
     void OnSessionEnding() { m_audio.Shutdown(); }
@@ -75,7 +76,6 @@ private:
     void UpdateStreamTitle();
     void PlaceOutputOnHdrDisplay();
     void CheckContentBrightness();
-    void AutoCaptureGame();
     void WriteStatus();
 
     Gpu m_gpu;
@@ -94,16 +94,13 @@ private:
     bool m_settingsDirty = false;
     bool m_demo = false;
     bool m_contentIsHdr = false;
-    bool m_autoCaptureArmed = true;
     std::wstring m_sourceExe;
     std::wstring m_streamTitle;
     std::string m_lastStatus;
-    std::chrono::steady_clock::time_point m_lastAutoCapture{};
     winrt::com_ptr<ID3D11Texture2D> m_demoFrame;
 
     // Rolling frame-rate measurement for the status display.
     int m_framesThisSecond = 0;
     float m_fps = 0.f;
     std::chrono::steady_clock::time_point m_fpsWindowStart = std::chrono::steady_clock::now();
-    std::chrono::steady_clock::time_point m_lastDisplayRefresh{};
 };

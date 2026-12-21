@@ -17,6 +17,7 @@ using namespace std::chrono;
 #define ICON_REFRESH    "\xEE\x9C\xAC"
 #define ICON_CHECK      "\xEE\x9C\xBE"
 #define ICON_STOP       "\xEE\x9C\x9A"
+#define ICON_PLAY       "\xEE\x9D\xA8"
 #define ICON_BRIGHTNESS "\xEE\x9C\x86"
 #define ICON_HIGHLIGHT  "\xEE\x9F\xA6"
 #define ICON_CURVE      "\xEE\xA7\xA9"
@@ -414,7 +415,7 @@ void Panel::Create(HINSTANCE instance, int showCmd)
 
     ShowWindow(m_hwnd, showCmd);
     UpdateWindow(m_hwnd);
-    RefreshSources(true);
+    RefreshSources();
 }
 
 void Panel::BringToFront()
@@ -581,13 +582,8 @@ void Panel::ApplyStyle()
     ImGui::GetStyle() = style;
 }
 
-void Panel::RefreshSources(bool force)
+void Panel::RefreshSources()
 {
-    auto now = steady_clock::now();
-    if (!force && now - m_lastSourceRefresh < seconds(2))
-        return;
-    m_lastSourceRefresh = now;
-
     m_displays = EnumerateDisplays();
     m_audioDevices = AudioPassthrough::EnumerateOutputDevices();
 
@@ -609,11 +605,64 @@ void Panel::RefreshSources(bool force)
     }, reinterpret_cast<LPARAM>(&m_windows));
 }
 
-bool Panel::Render()
+bool Panel::InUse() const
+{
+    if (GetForegroundWindow() == m_hwnd)
+        return true;
+    POINT cursor{};
+    return GetCursorPos(&cursor) && WindowFromPoint(cursor) == m_hwnd;
+}
+
+// True if other windows hide the whole panel, e.g. the game itself.
+bool Panel::Covered() const
+{
+    auto bounds = [](HWND hwnd) {
+        RECT rc{};
+        if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &rc, sizeof(rc))))
+            GetWindowRect(hwnd, &rc);
+        return rc;
+    };
+    RECT own = bounds(m_hwnd);
+    HRGN visible = CreateRectRgnIndirect(&own);
+    HRGN other = CreateRectRgn(0, 0, 0, 0);
+    bool covered = false;
+    for (HWND w = GetWindow(m_hwnd, GW_HWNDPREV); w && !covered; w = GetWindow(w, GW_HWNDPREV))
+    {
+        // Skip windows that may be see-through.
+        if (!IsWindowVisible(w) || IsIconic(w) ||
+            (GetWindowLongW(w, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP)))
+            continue;
+        BOOL cloaked = FALSE;
+        DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+        if (cloaked)
+            continue;
+        RECT rc = bounds(w);
+        SetRectRgn(other, rc.left, rc.top, rc.right, rc.bottom);
+        covered = CombineRgn(visible, visible, other, RGN_DIFF) == NULLREGION;
+    }
+    DeleteObject(other);
+    DeleteObject(visible);
+    return covered;
+}
+
+DWORD Panel::Update()
 {
     if (!m_imguiReady || IsIconic(m_hwnd) || !IsWindowVisible(m_hwnd))
-        return false;
+        return INFINITE;
+    const bool screenshot = !m_screenshotPath.empty();
+    const DWORD interval = screenshot ? 0u : InUse() ? 16u : 100u;
+    auto now = steady_clock::now();
+    auto elapsed = duration_cast<milliseconds>(now - m_lastRender).count();
+    if (elapsed < interval)
+        return interval - DWORD(elapsed);
+    m_lastRender = now;
+    if (screenshot || !Covered())
+        Render();
+    return interval;
+}
 
+void Panel::Render()
+{
     if (m_rebuildFonts)
     {
         g_scale = m_scale;
@@ -621,7 +670,6 @@ bool Panel::Render()
         ApplyStyle();
         m_rebuildFonts = false;
     }
-    RefreshSources(false);
 
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
@@ -692,13 +740,13 @@ bool Panel::Render()
     }
 
     // Copy this frame into one staging texture and read back the previous frame
-    // from the other, so the CPU doesn't wait on the GPU.
+    // from the other. If the GPU isn't done with it, skip it: video comes first.
     ctx->CopyResource(m_staging[m_stagingIndex].get(), m_target.get());
     m_stagingFilled[m_stagingIndex] = true;
     m_stagingIndex ^= 1;
     ID3D11Texture2D* ready = m_staging[m_stagingIndex].get();
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (m_stagingFilled[m_stagingIndex] && SUCCEEDED(ctx->Map(ready, 0, D3D11_MAP_READ, 0, &mapped)))
+    if (m_stagingFilled[m_stagingIndex] && ctx->Map(ready, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped) == S_OK)
     {
         m_pixelsWidth = m_width;
         m_pixelsHeight = m_height;
@@ -718,11 +766,6 @@ bool Panel::Render()
     // old picture, which they release.
     if (auto action = std::exchange(m_pendingAction, nullptr))
         action();
-
-    // Pace the loop to the display's refresh, as a vsynced present would.
-    if (FAILED(DwmFlush()))
-        Sleep(8);
-    return true;
 }
 
 void Panel::DrawHeader()
@@ -826,7 +869,7 @@ void Panel::DrawPreview(float width, float height)
         ImVec2 ts = m_fontSemibold->CalcTextSizeA(m_fontSemibold->FontSize, FLT_MAX, 0.f, title);
         dl->AddText(m_fontSemibold, m_fontSemibold->FontSize, ImVec2(pos.x + (width - ts.x) * 0.5f, cy + S(34)), Rgb(kText), title);
 
-        std::string sub = m_app.LastError().empty() ? "Abre tu juego (se captura solo si ya lo usaste) o elige una ventana abajo."
+        std::string sub = m_app.LastError().empty() ? "Elige abajo el juego y pulsa Transmitir."
                                                     : Utf8(m_app.LastError());
         float wrap = width - S(80);
         ImVec2 ss = m_fontSmall->CalcTextSizeA(m_fontSmall->FontSize, FLT_MAX, wrap, sub.c_str());
@@ -850,27 +893,60 @@ void Panel::DrawSources(float width, float height)
     ImGui::SetCursorPosY(rowStart.y + (ImGui::GetFrameHeight() - ImGui::GetTextLineHeight()) * 0.5f);
     SectionTitle(m_fontSemibold, ICON_DISPLAY, "Fuente");
 
-    // Right side of the header: tabs, refresh, stop.
-    float segW = S(200);
-    float btnW = ImGui::GetFrameHeight();
-    float stopW = m_app.Capturing() ? S(84) : 0.f;
-    float x = rowStart.x + inner - segW - btnW - S(8) - (stopW > 0 ? stopW + S(8) : 0.f);
+    // What the button would stream: the selection on the open tab, if it's still
+    // there and isn't being streamed already.
+    std::function<void()> play;
+    if (m_sourceTab == 1)
+    {
+        for (const DisplayInfo& d : m_displays)
+            if (d.monitor == m_selectedDisplay && !(m_app.Capturing() && m_app.SourceMonitor() == d.monitor))
+                play = [this, d] { m_app.CaptureMonitor(d); };
+    }
+    else
+    {
+        for (const WindowEntry& w : m_windows)
+            if (w.hwnd == m_selectedWindow && !(m_app.Capturing() && m_app.SourceWindow() == w.hwnd))
+                play = [this, hwnd = w.hwnd, title = w.title] { m_app.CaptureWindow(hwnd, title); };
+    }
+
+    // Right side of the header: tabs, refresh, stream, stop.
+    float btnH = ImGui::GetFrameHeight();
+    float segW = S(190);
+    bool wide = inner > S(540);
+    float refreshW = wide ? S(108) : btnH;
+    float playW = play || !m_app.Capturing() ? S(108) : 0.f;
+    float stopW = m_app.Capturing() ? S(80) : 0.f;
+    float x = rowStart.x + inner - segW - refreshW - S(8) - (playW > 0 ? playW + S(8) : 0.f) - (stopW > 0 ? stopW + S(8) : 0.f);
     ImGui::SetCursorPos(ImVec2(x, rowStart.y));
     const char* tabs[] = { ICON_WINDOW "  Ventanas", ICON_DISPLAY "  Pantallas" };
     if (Segmented("##srctab", tabs, 2, &m_sourceTab, segW))
-        RefreshSources(true);
-    ImGui::SetCursorPos(ImVec2(x + segW + S(8), rowStart.y));
-    ImGui::PushFont(m_fontIcon);
-    if (ImGui::Button(ICON_REFRESH "##refresh", ImVec2(btnW, btnW)))
-        RefreshSources(true);
-    ImGui::PopFont();
+        RefreshSources();
+    x += segW + S(8);
+    ImGui::SetCursorPos(ImVec2(x, rowStart.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(S(4), ImGui::GetStyle().FramePadding.y));
+    if (ImGui::Button(wide ? ICON_REFRESH "  Actualizar" : ICON_REFRESH "##refresh", ImVec2(refreshW, btnH)))
+        m_pendingAction = [this] {
+            RefreshSources();
+            m_app.RefreshDisplayInfo();
+        };
+    ImGui::PopStyleVar();
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Actualizar la lista");
-    if (m_app.Capturing())
+        ImGui::SetTooltip("Vuelve a mirar las ventanas, las pantallas (HDR y brillo) y las salidas de audio");
+    x += refreshW + S(8);
+    if (playW > 0)
     {
-        ImGui::SetCursorPos(ImVec2(x + segW + btnW + S(16), rowStart.y));
-        if (PrimaryButton(ICON_STOP "  Parar", ImVec2(stopW, btnW), true))
-            m_pendingAction = [this] { m_app.StopCaptureByUser(); };
+        ImGui::SetCursorPos(ImVec2(x, rowStart.y));
+        ImGui::BeginDisabled(!play);
+        if (PrimaryButton(ICON_PLAY "  Transmitir", ImVec2(playW, btnH)))
+            m_pendingAction = play;
+        ImGui::EndDisabled();
+        x += playW + S(8);
+    }
+    if (stopW > 0)
+    {
+        ImGui::SetCursorPos(ImVec2(x, rowStart.y));
+        if (PrimaryButton(ICON_STOP "  Parar", ImVec2(stopW, btnH), true))
+            m_pendingAction = [this] { m_app.StopCapture(); };
     }
 
     ImGui::SetCursorPos(ImVec2(rowStart.x, rowStart.y + ImGui::GetFrameHeight() + S(12)));
@@ -890,14 +966,16 @@ void Panel::DrawSources(float width, float height)
                 title = "Pantalla " + std::to_string(i + 1);
             if (d.primary)
                 title += "  (principal)";
-            char detail[160];
-            snprintf(detail, sizeof(detail), "%ld \xC3\x97 %ld  \xC2\xB7  %s  \xC2\xB7  blanco SDR %.0f nits  \xC2\xB7  pico %.0f nits",
+            bool live = m_app.Capturing() && m_app.SourceMonitor() == d.monitor;
+            char detail[192];
+            snprintf(detail, sizeof(detail), "%ld \xC3\x97 %ld  \xC2\xB7  %s  \xC2\xB7  blanco SDR %.0f nits  \xC2\xB7  pico %.0f nits%s",
                      d.bounds.right - d.bounds.left, d.bounds.bottom - d.bounds.top,
-                     d.hdr ? "HDR activado" : "SDR", d.sdrWhiteNits, d.SourcePeakNits());
-            bool active = m_app.Capturing() && m_app.SourceMonitor() == d.monitor;
+                     d.hdr ? "HDR activado" : "SDR", d.sdrWhiteNits, d.SourcePeakNits(),
+                     live ? "  \xC2\xB7  en directo" : "");
+            bool active = m_selectedDisplay == d.monitor;
             ImGui::PushID(int(i));
-            if (SourceRow("##display", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_DISPLAY, title, detail, active) && !active)
-                m_pendingAction = [this, d] { m_app.CaptureMonitor(d); };
+            if (SourceRow("##display", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_DISPLAY, title, detail, active))
+                m_selectedDisplay = d.monitor;
             ImGui::PopID();
         }
     }
@@ -908,11 +986,13 @@ void Panel::DrawSources(float width, float height)
         for (size_t i = 0; i < m_windows.size(); ++i)
         {
             const WindowEntry& w = m_windows[i];
-            bool active = m_app.Capturing() && m_app.SourceWindow() == w.hwnd;
+            bool active = m_selectedWindow == w.hwnd;
+            std::string detail = w.processUtf8.empty() ? "Ventana" : w.processUtf8;
+            if (m_app.Capturing() && m_app.SourceWindow() == w.hwnd)
+                detail += "  \xC2\xB7  en directo";
             ImGui::PushID(int(i));
-            if (SourceRow("##window", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_WINDOW, w.titleUtf8,
-                          w.processUtf8.empty() ? "Ventana" : w.processUtf8, active) && !active)
-                m_pendingAction = [this, hwnd = w.hwnd, title = w.title] { m_app.CaptureWindow(hwnd, title); };
+            if (SourceRow("##window", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_WINDOW, w.titleUtf8, detail, active))
+                m_selectedWindow = w.hwnd;
             ImGui::PopID();
         }
     }
@@ -964,8 +1044,8 @@ void Panel::DrawPicture(float width)
     ImGui::PushFont(m_fontSmall);
     MutedText(m_app.ContentIsHdr()
                   ? "El blanco del juego (203 nits, el estándar BT.2408) pasa a ser el blanco SDR y las luces se comprimen "
-                    "suavemente hasta el pico de tu monitor. Los colores fuera de sRGB se recogen sin cambiar de tono."
-                  : "Mientras el juego no pase del blanco SDR se transmite tal cual, idéntico a jugar en SDR. "
+                    "suavemente hasta el pico de tu monitor. Los tonos medios se quedan igual que en tu pantalla."
+                  : "Mientras el juego no pase del blanco SDR se transmite tal cual, color por color. "
                     "Si detecta HDR, se adapta solo.");
     ImGui::PopFont();
 
@@ -1062,6 +1142,18 @@ void Panel::DrawPicture(float width)
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Más alto: blancos más brillantes, luces más apretadas. 30% es lo de MajinGallery.");
     }
+
+    ImGui::Dummy(ImVec2(0, S(2)));
+    int vividness = s.vividness;
+    snprintf(value, sizeof(value), "%d%%", vividness);
+    valueRow("Viveza", value);
+    if (NitsSlider("##vividness", &vividness, 50, 150, false, 5))
+    {
+        s.vividness = vividness;
+        changed = true;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("100%: los colores del juego. Más alto: más saturados.");
 
     ImGui::Dummy(ImVec2(0, S(2)));
     changed |= Toggle("Recoger colores fuera de sRGB", &s.gamutCompression);
@@ -1263,15 +1355,6 @@ void Panel::DrawOptions(float width)
     SectionTitle(m_fontSemibold, ICON_SETTINGS, "Opciones");
     ImGui::Dummy(ImVec2(0, S(2)));
     changed |= Toggle("Nombre del juego en Discord", &s.useGameName);
-    changed |= Toggle("Capturar el último juego al abrirlo", &s.autoCapture);
-    if (s.autoCapture)
-    {
-        ImGui::PushFont(m_fontSmall);
-        std::string lastGame = s.lastGameExe.empty() ? "Aún ninguno: elige una vez la ventana del juego."
-                                                 : "Último juego: " + Utf8(s.lastGameExe);
-        MutedText(lastGame.c_str());
-        ImGui::PopFont();
-    }
     changed |= Toggle("Salida en la pantalla HDR", &s.outputOnHdrDisplay);
     changed |= Toggle("Mantener la salida al fondo", &s.outputInBackground);
     changed |= Toggle("Ocultar este panel del stream", &s.hidePanelFromCapture);
@@ -1311,7 +1394,7 @@ void Panel::DrawHowTo(float width, float height)
     ImGui::PopFont();
 
     const char* steps[] = {
-        "Abre el juego en ventana sin bordes. La primera vez, elígelo arriba.",
+        "Abre el juego en ventana sin bordes, elígelo arriba y pulsa Transmitir.",
         "En Discord, comparte la ventana con el nombre del juego e icono de MajinStream.",
         "Activa Sonido en Discord. Tú solo oyes el juego, nunca doble.",
     };
@@ -1380,12 +1463,18 @@ LRESULT Panel::HandleMessage(UINT msg, WPARAM wp, LPARAM lp)
                      SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+    case WM_ACTIVATE:
+        // Coming back to the panel to pick a game: show what's open now.
+        if (m_imguiReady && LOWORD(wp) != WA_INACTIVE && !m_app.Capturing())
+            RefreshSources();
+        break;
     case WM_DISPLAYCHANGE:
-        RefreshSources(true);
+        RefreshSources();
         m_app.RefreshDisplayInfo();
         return 0;
     case WM_APP_SOURCE_CLOSED:
         m_app.OnSourceClosed();
+        RefreshSources();
         return 0;
     case WM_COPYDATA:
     {

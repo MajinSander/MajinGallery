@@ -21,8 +21,10 @@ public:
     void Create(HINSTANCE instance, int showCmd);
     HWND Hwnd() const { return m_hwnd; }
 
-    // Draws and presents one frame (with vsync). Returns false if the panel is hidden or minimized.
-    bool Render();
+    // Draws the panel if it's due: at 60 Hz while in use, at 10 Hz while it's only
+    // in sight and not at all while nobody can see it. Returns the milliseconds
+    // until it wants to be called again. Never waits for the GPU or the display.
+    DWORD Update();
     void BringToFront();
     void SetExcludedFromCapture(bool excluded);
     // Saves the next rendered frame as a PNG, then quits the app.
@@ -43,7 +45,12 @@ private:
     void PaintWindow(HDC dc);
     void BuildFonts();
     void ApplyStyle();
-    void RefreshSources(bool force);
+    // Lists windows, displays and audio outputs again. Runs at launch and after
+    // something the user does, never on a timer.
+    void RefreshSources();
+    void Render();
+    bool InUse() const;
+    bool Covered() const;
 
     void DrawHeader();
     void DrawPreview(float width, float height);
@@ -85,7 +92,10 @@ private:
     std::vector<AudioPassthrough::Device> m_audioDevices;
     std::vector<DisplayInfo> m_displays;
     std::vector<WindowEntry> m_windows;
-    std::chrono::steady_clock::time_point m_lastSourceRefresh{};
+    // Picked in the list; streaming starts with the button.
+    HWND m_selectedWindow = nullptr;
+    HMONITOR m_selectedDisplay = nullptr;
+    std::chrono::steady_clock::time_point m_lastRender{};
     std::wstring m_screenshotPath;
     std::function<void()> m_pendingAction; // Runs after the frame is rendered
 };

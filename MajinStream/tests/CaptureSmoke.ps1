@@ -23,13 +23,14 @@ $game = Start-Process pwsh -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden',
 Start-Sleep 5
 
 function Measure-Stream($name) {
-  # The first readings include the start-up; the status is rewritten every 2 s.
-  Start-Sleep 6
+  # The first readings include the start-up.
+  Start-Sleep 4
   $fps = @()
   foreach ($i in 1..4) {
+    Start-Process $Exe -ArgumentList '--status' -Wait # Writes the status now
     $s = Get-Content $statusPath -Raw | ConvertFrom-Json
     $fps += $s.fps
-    Start-Sleep 2
+    Start-Sleep 1
   }
   $low = ($fps | Measure-Object -Minimum).Minimum
   if ($s.capturing -and $low -ge 15) { "PASS ${name}: fps $($fps -join ', ')" }

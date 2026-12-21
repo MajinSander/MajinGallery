@@ -7,7 +7,7 @@ using winrt::Windows::Foundation::Metadata::ApiInformation;
 namespace
 {
     constexpr auto kPixelFormat = DirectXPixelFormat::R16G16B16A16Float;
-    constexpr int kBufferCount = 2;
+    constexpr int kBufferCount = 3; // One is always held by us, see TryGetLatestFrame
 }
 
 Capture::Capture(Direct3D11::IDirect3DDevice const& device,
@@ -38,6 +38,8 @@ Capture::Capture(Direct3D11::IDirect3DDevice const& device,
 
 Capture::~Capture()
 {
+    if (m_held)
+        m_held.Close();
     if (m_pool)
         m_pool.FrameArrived(m_frameToken);
     if (m_item)
@@ -61,10 +63,17 @@ Direct3D11CaptureFrame Capture::TryGetLatestFrame()
 {
     Direct3D11CaptureFrame latest{ nullptr };
     while (auto frame = m_pool.TryGetNextFrame())
+    {
+        if (latest)
+            latest.Close();
         latest = frame;
+    }
 
     if (latest)
     {
+        if (m_held)
+            m_held.Close();
+        m_held = latest;
         auto size = latest.ContentSize();
         if (size.Width != m_lastSize.Width || size.Height != m_lastSize.Height)
         {
