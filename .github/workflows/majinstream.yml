@@ -53,6 +53,14 @@ jobs:
           $p = Start-Process $setup.FullName -ArgumentList '-i', '-h' -PassThru
           if (-not $p.WaitForExit(60000)) { "HiFi Cable setup timed out"; $p.Kill() }
           Start-Sleep 5
+          # Las grabadoras cuentan como micrófono y en el servidor vienen bloqueadas.
+          foreach ($root in 'HKLM:', 'HKCU:') {
+            foreach ($key in 'microphone', 'microphone\NonPackaged') {
+              $path = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
+              New-Item $path -Force | Out-Null
+              Set-ItemProperty $path Value Allow
+            }
+          }
 
       - name: Build
         run: |
