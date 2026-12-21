@@ -39,13 +39,32 @@ int PickCardMode(const std::vector<CardMode>& modes, const CardMode& current, Ca
 // concerned: the HDR monitor it plays on, or plain SDR.
 DisplayInfo CardDisplay(const std::vector<DisplayInfo>& displays, bool hdr);
 
+// Cards don't say what their picture is, so this works it out from the frames of
+// one capture:
+// - SDR inside the HDR format: Elgato cards can convert HDR to SDR themselves. Read
+//   as HDR10, SDR white is close to 10,000 nits, which real HDR only reaches in
+//   small or brief highlights.
+// - Full range: limited-range video keeps black at 16, so a good part of the
+//   picture below that means that black is 0.
+class CardWatch
+{
+public:
+    void Look(const CardFrame& frame, double seconds);
+    bool LooksSdr() const { return m_sdr; }
+    bool FullRange() const { return m_fullRange; }
+
+private:
+    bool m_sdr = false, m_fullRange = false;
+    double m_brightSince = -1.0, m_darkSince = -1.0;
+};
+
 // Uploads a card's YUV frame and turns it into FP16 scRGB, the same thing Windows
 // gives for a captured game, so everything after it is shared.
 class CardConverter
 {
 public:
     void Init(const Gpu& gpu);
-    ID3D11Texture2D* Convert(const CardFrame& frame);
+    ID3D11Texture2D* Convert(const CardFrame& frame, bool hdr, bool fullRange);
     void Clear();
 
 private:

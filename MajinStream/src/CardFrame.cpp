@@ -2,7 +2,7 @@
 
 namespace
 {
-    // Limited-range YCbCr to linear light. HDR10: BT.2020 matrix, PQ, then BT.709
+    // YCbCr to linear light. HDR10: BT.2020 matrix, PQ, then BT.709
     // primaries (wide colors go negative, as in scRGB). SDR: BT.709 matrix and the
     // sRGB curve a PC shows it with, so its codes survive the way to the stream.
     constexpr char kCardPS[] = R"(
@@ -10,7 +10,7 @@ cbuffer Params : register(b0)
 {
     uint2 size;
     uint  format; // 1 = P010, 2 = NV12, 3 = YUY2
-    uint  hdr;
+    uint  flags;  // 1 = HDR10, 2 = full range
 };
 
 Texture2D<float4> luma : register(t0);
@@ -53,10 +53,18 @@ float4 main(float4 pos : SV_Position) : SV_Target
     // To 10-bit or 8-bit code values, then to 0..1 and -0.5..0.5.
     float scale = format == 1 ? 65535.0 / 64.0 : 255.0;
     float bits = format == 1 ? 4.0 : 1.0;
-    y = (y * scale - 16.0 * bits) / (219.0 * bits);
-    c = (c * scale - 128.0 * bits) / (224.0 * bits);
+    if (flags & 2)
+    {
+        y = y * scale / (256.0 * bits - 1.0);
+        c = (c * scale - 128.0 * bits) / (256.0 * bits - 1.0);
+    }
+    else
+    {
+        y = (y * scale - 16.0 * bits) / (219.0 * bits);
+        c = (c * scale - 128.0 * bits) / (224.0 * bits);
+    }
 
-    if (hdr != 0)
+    if (flags & 1)
     {
         float3 rgb = PQToNits(float3(y + 1.4746 * c.y, y - 0.164553 * c.x - 0.571353 * c.y, y + 1.8814 * c.x));
         const float3x3 toBt709 = {
@@ -119,6 +127,45 @@ int PickCardMode(const std::vector<CardMode>& modes, const CardMode& current, Ca
             (best < 0 || better(modes[size_t(i)], modes[size_t(best)])))
             best = i;
     return best;
+}
+
+void CardWatch::Look(const CardFrame& frame, double seconds)
+{
+    if (frame.data.size() < CardFrameBytes(frame.format, frame.stride, frame.height) || frame.width < 16 || frame.height < 16)
+        return;
+    // Brightness of a sparse grid of pixels, in 8-bit code values.
+    const bool deep = frame.format == CardFormat::P010;
+    const UINT step = frame.format == CardFormat::NV12 ? 1 : 2;
+    const float white = m_fullRange ? 255.f : 219.f, black = m_fullRange ? 0.f : 16.f;
+    int total = 0, bright = 0, dark = 0;
+    for (UINT y = 4; y < frame.height; y += 8)
+    {
+        const uint8_t* row = frame.data.data() + size_t(y) * frame.stride;
+        for (UINT x = 4; x < frame.width; x += 8, ++total)
+        {
+            float code = row[x * step];
+            if (deep)
+            {
+                uint16_t v = 0;
+                memcpy(&v, row + x * 2, 2);
+                code = v / 256.f;
+            }
+            bright += (code - black) / white > 0.92f; // About 4600 nits in HDR10
+            dark += code < 12.f;
+        }
+    }
+    // At least 1% of the picture, without a break.
+    auto lasts = [&](int count, double& since, double wanted) {
+        if (count * 100 < total)
+            since = -1.0;
+        else if (since < 0.0)
+            since = seconds;
+        return since >= 0.0 && seconds - since >= wanted;
+    };
+    if (lasts(dark, m_darkSince, 0.3))
+        m_fullRange = true;
+    if (frame.hdr && lasts(bright, m_brightSince, 1.5))
+        m_sdr = true;
 }
 
 DisplayInfo CardDisplay(const std::vector<DisplayInfo>& displays, bool hdr)
@@ -190,7 +237,7 @@ void CardConverter::EnsureTextures(const CardFrame& frame)
     m_height = frame.height;
 }
 
-ID3D11Texture2D* CardConverter::Convert(const CardFrame& frame)
+ID3D11Texture2D* CardConverter::Convert(const CardFrame& frame, bool hdr, bool fullRange)
 {
     const size_t bytes = CardFrameBytes(frame.format, frame.stride, frame.height);
     if (bytes == 0 || frame.data.size() < bytes || frame.width < 2 || frame.height < 2)
@@ -213,7 +260,7 @@ ID3D11Texture2D* CardConverter::Convert(const CardFrame& frame)
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
     winrt::check_hresult(ctx->Map(m_constants.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
-    const UINT params[4] = { frame.width, frame.height, UINT(frame.format), frame.hdr ? 1u : 0u };
+    const UINT params[4] = { frame.width, frame.height, UINT(frame.format), (hdr ? 1u : 0u) | (fullRange ? 2u : 0u) };
     memcpy(mapped.pData, params, sizeof(params));
     ctx->Unmap(m_constants.get(), 0);
 

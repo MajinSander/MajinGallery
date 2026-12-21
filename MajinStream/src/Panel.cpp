@@ -997,7 +997,7 @@ void Panel::DrawSources(float width, float height)
             char detail[128] = "Capturadora o cámara";
             if (live)
                 snprintf(detail, sizeof(detail), "%u \xC3\x97 %u  \xC2\xB7  %.0f fps  \xC2\xB7  %s  \xC2\xB7  en directo", m_app.Card()->Mode().width,
-                         m_app.Card()->Mode().height, m_app.Card()->Mode().fps, m_app.Card()->Hdr() ? "HDR" : "SDR");
+                         m_app.Card()->Mode().height, m_app.Card()->Mode().fps, m_app.ContentIsHdr() ? "HDR" : "SDR");
             ImGui::PushID(int(i));
             if (SourceRow("##card", m_fontIcon, m_fontSemibold, m_fontSmall, ICON_VIDEO, Utf8(c.name), detail, m_selectedCard == c.path))
             {
@@ -1071,6 +1071,14 @@ void Panel::DrawCardOptions()
         changed = reopen = true;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Si los colores salen apagados o quemados, elige lo que esté mandando la consola.");
+
+    if (m_app.CardConvertsHdr())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, Vec(0xF0B232));
+        ImGui::TextWrapped("La capturadora está convirtiendo el HDR a SDR por su cuenta. Se ve bien, pero para usar la conversión de "
+                           "MajinStream apaga en Elgato Studio \"HDR tone mapping for third-party apps\", ciérralo y vuelve a transmitir.");
+        ImGui::PopStyleColor();
+    }
 
     if (const CardCapture* card = m_app.Card())
     {
