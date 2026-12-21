@@ -130,11 +130,18 @@ jobs:
       - name: Virtual camera
         timeout-minutes: 5
         run: |
-          choco install obs-studio -y --no-progress | Select-Object -Last 5
-          Get-ChildItem "$env:ProgramFiles\obs-studio\data\obs-plugins\win-dshow" -Filter 'obs-virtualcam-module*.dll' | ForEach-Object {
-            $_.FullName
-            $sys = if ($_.Name -match '32') { "$env:SystemRoot\SysWOW64" } else { "$env:SystemRoot\System32" }
-            Start-Process "$sys\regsvr32.exe" -ArgumentList '/s', "`"$($_.FullName)`"" -Wait
+          choco install obs-studio -y --no-progress | Select-Object -Last 25
+          $places = $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:ProgramData\chocolatey\lib", $env:LOCALAPPDATA
+          foreach ($i in 1..10) {
+            $dlls = $places | ForEach-Object { Get-ChildItem $_ -Recurse -Filter 'obs-virtualcam-module*.dll' -ErrorAction SilentlyContinue }
+            if ($dlls) { break }
+            Start-Sleep 5
+          }
+          if (-not $dlls) { throw "No virtual camera found" }
+          foreach ($dll in $dlls) {
+            $dll.FullName
+            $sys = if ($dll.Name -match '32') { "$env:SystemRoot\SysWOW64" } else { "$env:SystemRoot\System32" }
+            Start-Process "$sys\regsvr32.exe" -ArgumentList '/s', "`"$($dll.FullName)`"" -Wait
           }
 
       - name: Capture test
