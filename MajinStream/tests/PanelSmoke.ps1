@@ -24,7 +24,8 @@ $app = Start-Process $Exe -PassThru
 $colours = 0
 try {
   Start-Sleep 5
-  $panel = [Win]::FindWindow('MajinStreamPanel', $null)
+  $panel = [Win]::FindWindow('MajinStreamPanel', [NullString]::Value)
+  if ($panel -eq [IntPtr]::Zero) { throw 'The panel window was not found' }
   # On top (without activating it), so nothing else is measured.
   [Win]::SetWindowPos($panel, [IntPtr](-1), 0, 0, 0, 0, 0x13) | Out-Null
   Start-Sleep 2
