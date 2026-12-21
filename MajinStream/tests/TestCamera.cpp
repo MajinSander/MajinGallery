@@ -1,4 +1,4 @@
-// A DirectShow capture card made of code: 1280x720 at 60 fps, HDR10 in P010 or
+// A DirectShow capture card made of code: 640x360 at 60 fps (CI has no GPU), HDR10 in P010 or
 // SDR in NV12, a grey field at 100 nits with a 600-nit block. Registered with
 // regsvr32 so CI can run MajinStream against a real capture device.
 #include "pch.h"
@@ -22,7 +22,7 @@ namespace
     constexpr GUID kCamera{ 0x6f0b7c52, 0x3b0e, 0x4c7b, { 0x9c, 0x35, 0x4d, 0x53, 0x54, 0x43, 0x41, 0x4d } };
     constexpr GUID kP010{ 0x30313050, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 } };
     constexpr wchar_t kName[] = L"MajinStream Test Card";
-    constexpr LONG kWidth = 1280, kHeight = 720;
+    constexpr LONG kWidth = 640, kHeight = 360;
     constexpr REFERENCE_TIME kInterval = 166667;
     HMODULE g_module = nullptr;
 
@@ -124,7 +124,7 @@ namespace
                 for (LONG i = 0; i < pixels * 3 / 2; ++i)
                 {
                     const LONG x = i % kWidth, y = i / kWidth;
-                    const int v = i >= pixels ? neutral : (x > 400 && x < 800 && y > 200 && y < 500) ? block : field;
+                    const int v = i >= pixels ? neutral : (x > 200 && x < 400 && y > 100 && y < 250) ? block : field;
                     if (hdr)
                         reinterpret_cast<uint16_t*>(data)[i] = uint16_t(v << 6);
                     else
