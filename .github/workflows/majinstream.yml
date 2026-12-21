@@ -17,7 +17,43 @@ permissions:
   contents: write
 
 jobs:
+  # Prueba real del audio: dos salidas virtuales, un tono y la misma captura por app que usa Discord.
+  audio:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: MajinStream
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Virtual outputs
+        run: |
+          Start-Service audiosrv
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile vb.zip
+          Expand-Archive vb.zip vb
+          foreach ($cat in Get-ChildItem vb -Filter *.cat) {
+            $cert = (Get-AuthenticodeSignature $cat.FullName).SignerCertificate
+            if ($cert) {
+              [IO.File]::WriteAllBytes("$PWD\vb.cer", $cert.Export('Cert'))
+              Import-Certificate vb.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+            }
+          }
+          $p = Start-Process vb\VBCABLE_Setup_x64.exe -ArgumentList '-i', '-h' -PassThru
+          if (-not $p.WaitForExit(60000)) { throw "VB-Cable setup timed out" }
+
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64 -DHDR_HELPER_AUDIO_TESTS=ON
+          cmake --build build --config Release --target AudioPassthroughSmoke --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure -V
+
   build:
+    needs: audio
     runs-on: windows-latest
     defaults:
       run:

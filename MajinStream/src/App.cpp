@@ -311,7 +311,7 @@ void App::HandleCommands(const std::vector<std::wstring>& args)
     }
 }
 
-// %APPDATA%\MajinStream\status.json, rewritten when it changes, for MajinLauncher.
+// %APPDATA%\MajinStream\status.json, rewritten when it changes, so MajinGallery can follow it.
 void App::WriteStatus()
 {
     auto escape = [](const std::wstring& w) {

@@ -1,5 +1,9 @@
 # Audio passthrough fix
 
+> Historical notes from Discord HDR Helper 1.2.1. Since MajinStream 1.1 the replay goes to a
+> muted output nobody listens to (see "Audio sin oírlo doble" in the README), and the smoke
+> test covers that behaviour. It needs two outputs; CI installs VB-Cable to get them.
+
 Contributed by [@AndrixPro100GOD](https://github.com/AndrixPro100GOD) in 1.2.1, on top of v1.2.0.
 
 ## Problem and changes

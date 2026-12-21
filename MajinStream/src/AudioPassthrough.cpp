@@ -1,4 +1,6 @@
 #include "AudioPassthrough.h"
+#include "SilentOutput.h"
+#include "WindowUtil.h"
 
 #include <audioclient.h>
 #include <audioclientactivationparams.h>
@@ -187,19 +189,7 @@ namespace
 
     std::wstring ExeName(DWORD pid)
     {
-        std::wstring name;
-        if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid))
-        {
-            wchar_t path[MAX_PATH] = {};
-            DWORD size = MAX_PATH;
-            if (QueryFullProcessImageNameW(process, 0, path, &size))
-            {
-                std::wstring p(path, size);
-                name = p.substr(p.find_last_of(L'\\') + 1);
-            }
-            CloseHandle(process);
-        }
-        return name;
+        return WindowUtil::ProcessExe(pid);
     }
 
     std::map<DWORD, DWORD> ParentMap()
@@ -298,11 +288,16 @@ AudioPassthrough::AudioPassthrough()
 
 AudioPassthrough::~AudioPassthrough()
 {
+    Shutdown();
+    CloseHandle(m_wake);
+}
+
+void AudioPassthrough::Shutdown()
+{
     m_stop = true;
     SetEvent(m_wake);
     if (m_thread.joinable())
         m_thread.join();
-    CloseHandle(m_wake);
 }
 
 std::vector<AudioPassthrough::Device> AudioPassthrough::EnumerateOutputDevices()
@@ -373,14 +368,23 @@ AudioPassthrough::Status AudioPassthrough::GetStatus() const
 void AudioPassthrough::ThreadMain()
 {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    auto enumerator = winrt::try_create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
+    uint64_t lastGeneration = 0;
     while (!m_stop)
     {
+        if (enumerator)
+            SilentOutput::UnmuteLeftovers(enumerator.get());
         Config config;
         uint64_t generation;
         {
             std::lock_guard lock(m_mutex);
             config = m_config;
             generation = m_generation;
+        }
+        if (generation != lastGeneration)
+        {
+            m_rejected.clear();
+            lastGeneration = generation;
         }
 
         if (config.enabled)
@@ -413,25 +417,31 @@ void AudioPassthrough::ThreadMain()
         if (!changed && !m_stop)
             WaitForSingleObject(m_wake, 2000);
     }
+    enumerator = nullptr;
     winrt::uninit_apartment();
 }
 
 void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
 {
-    // Playback on the chosen device.
+    // Playback on a device nobody listens to.
     winrt::com_ptr<IMMDeviceEnumerator> enumerator;
     winrt::check_hresult(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(enumerator.put())));
-    // Process loopback includes session volume. Muting the replay also mutes
-    // what Discord captures, so the default endpoint must carry audible audio.
-    const bool automatic = config.deviceId.empty();
-    winrt::com_ptr<IMMDevice> device;
-    HRESULT hr = automatic ? enumerator->GetDefaultAudioEndpoint(eRender, eConsole, device.put())
-                           : enumerator->GetDevice(config.deviceId.c_str(), device.put());
-    if (FAILED(hr))
-        throw winrt::hresult_error(hr, L"The selected output device isn't available.");
+    // Process loopback includes session volume, so muting the replay itself would
+    // also mute what Discord captures. It doesn't include the device's mute.
+    // Without a silent device nothing is played: it must never be heard twice.
+    auto output = SilentOutput::Acquire(enumerator.get(), config.deviceId, m_rejected);
+    if (!output)
+    {
+        std::lock_guard lock(m_mutex);
+        m_status = {};
+        m_status.error = L"No hay ninguna salida de audio libre, así que el stream va sin sonido (no lo pongo por la que "
+                         L"escuchas). Conecta un monitor o unos altavoces que no uses y se activará solo.";
+        return;
+    }
+    HRESULT hr = S_OK;
 
     winrt::com_ptr<IAudioClient> render;
-    winrt::check_hresult(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, render.put_void()));
+    winrt::check_hresult(output->Device()->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, render.put_void()));
     WAVEFORMATEX format = FloatFormat();
     winrt::check_hresult(render->Initialize(AUDCLNT_SHAREMODE_SHARED,
                                             AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
@@ -457,6 +467,13 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
     ULONGLONG lastScan = 0;
     std::vector<float> mix;
 
+    // Listens to this process the way Discord does, to catch a driver whose mute
+    // does reach the capture. After a few seconds of proof it's closed.
+    auto selfCheck = std::make_unique<ProcessCapture>();
+    if (!selfCheck->Start(GetCurrentProcessId()))
+        selfCheck.reset();
+    ULONGLONG playingSince = 0;
+
     while (!m_stop)
     {
         {
@@ -470,6 +487,21 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
         if (now - lastScan >= 1500)
         {
             lastScan = now;
+            SilentOutput::UnmuteLeftovers(enumerator.get(), output->Id());
+            const bool muted = output->Muted();
+            if (!muted || !output->Free(enumerator.get()))
+            {
+                // It's somebody's output now: hand it back at once and find another.
+                if (!muted)
+                    m_rejected.insert(output->Id()); // Unmuted by hand: don't fight over it.
+                render->Stop();
+                SetEvent(m_wake);
+                break;
+            }
+            // The app's own volume does reach Discord, so keep it up whatever the mixer says.
+            volume->SetMasterVolume(1.f, nullptr);
+            volume->SetMute(FALSE, nullptr);
+
             std::set<DWORD> wanted = config.targetProcess ? std::set<DWORD>{ config.targetProcess } : AudioProcesses();
             std::erase_if(failed, [&](auto& kv) { return !wanted.count(kv.first); });
             std::erase_if(captures, [&](auto& kv) {
@@ -511,6 +543,7 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
             std::lock_guard lock(m_mutex);
             m_status.running = !captures.empty();
             m_status.error.clear();
+            m_status.device = output->Name();
             m_status.sources = std::move(sources);
         }
 
@@ -527,7 +560,7 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
         UINT32 padding = 0;
         hr = render->GetCurrentPadding(&padding);
         if (FAILED(hr))
-            throw winrt::hresult_error(hr, L"The output device stopped working.");
+            throw winrt::hresult_error(hr, L"La salida de audio ha dejado de funcionar; buscando otra.");
         UINT32 frames = bufferFrames - padding;
         if (frames == 0)
             continue;
@@ -557,6 +590,23 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
             peak = std::max(peak, std::abs(v));
         }
         winrt::check_hresult(renderClient->ReleaseBuffer(frames, 0));
+
+        if (selfCheck)
+        {
+            selfCheck->Drain();
+            bool heard = std::any_of(selfCheck->queue.begin(), selfCheck->queue.end(), [](float v) { return v != 0.f; });
+            selfCheck->queue.clear();
+            if (peak > 0.001f && playingSince == 0)
+                playingSince = GetTickCount64();
+            if (heard || FAILED(selfCheck->lastError))
+                selfCheck.reset();
+            else if (playingSince && GetTickCount64() - playingSince > 3000)
+            {
+                m_rejected.insert(output->Id());
+                SetEvent(m_wake);
+                break;
+            }
+        }
 
         {
             std::lock_guard lock(m_mutex);

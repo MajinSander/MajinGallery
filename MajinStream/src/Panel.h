@@ -81,6 +81,7 @@ private:
     int m_sourceTab = 0;   // 0 = windows, 1 = displays
     int m_settingsTab = 0; // 0 = picture, 1 = audio, 2 = displays, 3 = options
     bool m_showAdvanced = false;
+    bool m_showAdvancedAudio = false;
     std::vector<AudioPassthrough::Device> m_audioDevices;
     std::vector<DisplayInfo> m_displays;
     std::vector<WindowEntry> m_windows;
