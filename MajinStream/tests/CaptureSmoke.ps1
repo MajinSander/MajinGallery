@@ -20,7 +20,6 @@ $timer.Start()
 $script = Join-Path ([IO.Path]::GetTempPath()) 'majinstream-window.ps1'
 Set-Content $script $window -Encoding utf8
 $game = Start-Process pwsh -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-File', $script -PassThru
-Start-Sleep 5
 
 function Measure-Stream($name) {
   # The first readings include the start-up.
@@ -38,8 +37,14 @@ function Measure-Stream($name) {
 }
 
 Remove-Item $statusPath -ErrorAction SilentlyContinue
-$app = Start-Process $Exe -ArgumentList '--minimized', '--game=pwsh.exe' -PassThru
+$app = Start-Process $Exe -ArgumentList '--minimized' -PassThru
 try {
+  # The window can take a while to open on a cold machine: ask until it's captured.
+  foreach ($i in 1..20) {
+    Start-Sleep 1
+    Start-Process $Exe -ArgumentList '--game=pwsh.exe' -Wait
+    if ((Test-Path $statusPath) -and (Get-Content $statusPath -Raw | ConvertFrom-Json).capturing) { break }
+  }
   Measure-Stream 'panel minimized'
   Start-Process $Exe -ArgumentList '--show' -Wait
   Measure-Stream 'panel on screen'
