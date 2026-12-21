@@ -132,7 +132,7 @@ la copia que ya está abierta:
 El estado se escribe en `%APPDATA%\MajinStream\status.json` al empezar, al parar, al
 detectar HDR y con cada opción de la tabla:
 `capturing`, `source`, `exe`, `streamTitle`, `hdrContent`, `whiteNits`, `peakNits`, `measuredPeakNits`,
-`fps`, `error` y `pid`.
+`fps`, `cardConvertsHdr` (la capturadora ya convierte el HDR), `fullRange`, `error` y `pid`.
 
 ## Cómo funciona
 
