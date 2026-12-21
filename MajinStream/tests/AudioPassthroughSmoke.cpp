@@ -120,34 +120,20 @@ namespace
         return muted != FALSE;
     }
 
-    // Loudest the process gets on the device over a second. Windows also lists its
-    // loopback captures as sessions of the default output, but those stay at zero.
-    float LevelOn(const std::wstring& id, DWORD pid)
+    // Loudest the whole mix of an output gets over a second: what the user hears.
+    // Per-app meters are no use here, since Windows lists an app's loopback
+    // captures as sessions of the default output and meters what they capture.
+    float LevelOn(const std::wstring& id)
     {
-        winrt::com_ptr<IAudioSessionManager2> manager;
-        winrt::check_hresult(Device(id)->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, manager.put_void()));
-        winrt::com_ptr<IAudioSessionEnumerator> sessions;
-        winrt::check_hresult(manager->GetSessionEnumerator(sessions.put()));
-        int count = 0;
-        sessions->GetCount(&count);
-        std::vector<winrt::com_ptr<IAudioMeterInformation>> meters;
-        for (int i = 0; i < count; ++i)
-        {
-            winrt::com_ptr<IAudioSessionControl> control;
-            winrt::check_hresult(sessions->GetSession(i, control.put()));
-            DWORD owner = 0;
-            control.as<IAudioSessionControl2>()->GetProcessId(&owner);
-            if (owner == pid)
-                meters.push_back(control.as<IAudioMeterInformation>());
-        }
+        winrt::com_ptr<IAudioMeterInformation> meter;
+        winrt::check_hresult(Device(id)->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr, meter.put_void()));
         float loudest = 0;
-        for (int i = 0; i < 50 && !meters.empty(); ++i, Sleep(20))
-            for (auto& meter : meters)
-            {
-                float peak = 0;
-                meter->GetPeakValue(&peak);
-                loudest = std::max(loudest, peak);
-            }
+        for (int i = 0; i < 50; ++i, Sleep(20))
+        {
+            float peak = 0;
+            meter->GetPeakValue(&peak);
+            loudest = std::max(loudest, peak);
+        }
         return loudest;
     }
 
@@ -271,6 +257,18 @@ int wmain(int argc, wchar_t** argv)
             if (!capture.Start(source.Pid()) || Measure(capture, 1500) < .002f)
                 throw winrt::hresult_error(E_FAIL, L"Test tone unavailable");
         }
+        // A second copy of the tone would change the level, whatever its delay.
+        const float alone = LevelOn(listening);
+        auto onlyTheGame = [&] {
+            const float level = LevelOn(listening);
+            std::cout << "level where the user listens: " << level << ", game alone: " << alone << std::endl;
+            return alone > .002f && std::abs(level - alone) < alone * .02f;
+        };
+        {
+            Child copy(L"--source");
+            Sleep(1000);
+            Expect(!onlyTheGame(), "the check notices a second copy");
+        }
         auto relayArgs = [&](const std::wstring& device, int duration) {
             return L"--relay " + std::to_wstring(source.Pid()) + L" \"" + device + L"\" " + std::to_wstring(duration);
         };
@@ -282,9 +280,7 @@ int wmain(int argc, wchar_t** argv)
                 throw winrt::hresult_error(E_FAIL, L"Relay capture failed");
             Expect(Measure(discord, 5500) > .002f, "viewers get the sound, also after the self-check");
             Expect(Muted(silent), "the silent output is muted meanwhile");
-            Expect(!Muted(listening) && LevelOn(listening, relay.Pid()) == 0.f, "nothing extra plays where the user listens");
-            // Proof that the meter would have noticed.
-            Expect(LevelOn(listening, source.Pid()) > .002f, "the game itself is still heard there");
+            Expect(!Muted(listening) && onlyTheGame(), "nothing extra plays where the user listens");
             Expect(ExitCode(relay, 5000) == 0, "the replay reports sound");
             Expect(!Muted(silent), "the output is unmuted afterwards");
         }
@@ -292,8 +288,7 @@ int wmain(int argc, wchar_t** argv)
             // Automatic, and asking for the default output: a silent one or nothing.
             Child automatic(relayArgs(L"", 5000)), onDefault(relayArgs(listening, 5000));
             Sleep(2000);
-            Expect(LevelOn(listening, automatic.Pid()) == 0.f, "automatic never plays on the default output");
-            Expect(LevelOn(listening, onDefault.Pid()) == 0.f, "choosing the default output doesn't play on it either");
+            Expect(onlyTheGame(), "neither automatic nor choosing the default output plays on it");
             Expect(!Muted(listening), "the default output is never muted");
             const DWORD a = ExitCode(automatic, 5000), b = ExitCode(onDefault, 5000);
             Expect((a == 0 || a == 2) && (b == 0 || b == 2), "it finds a silent output or says there is none");
