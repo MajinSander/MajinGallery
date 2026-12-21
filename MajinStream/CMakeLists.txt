@@ -88,3 +88,13 @@ if(MAJINSTREAM_PICTURE_TESTS)
     add_test(NAME PictureTest COMMAND PictureTest)
     set_tests_properties(PictureTest PROPERTIES TIMEOUT 90)
 endif()
+
+# A capture card made of code, for tests/CaptureSmoke.ps1.
+option(MAJINSTREAM_TEST_CAMERA "Build the test capture card" OFF)
+if(MAJINSTREAM_TEST_CAMERA)
+    add_library(TestCamera SHARED tests/TestCamera.cpp tests/TestCamera.def)
+    target_compile_definitions(TestCamera PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+    target_compile_options(TestCamera PRIVATE /W4 /permissive- /utf-8 /EHsc /bigobj)
+    target_precompile_headers(TestCamera PRIVATE src/pch.h)
+    target_link_libraries(TestCamera PRIVATE strmiids windowsapp ole32 oleaut32 advapi32)
+endif()

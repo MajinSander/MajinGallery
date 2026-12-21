@@ -99,7 +99,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Configure
-        run: cmake -S . -B build -A x64
+        run: cmake -S . -B build -A x64 -DMAJINSTREAM_TEST_CAMERA=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -129,7 +129,11 @@ jobs:
 
       - name: Capture test
         timeout-minutes: 3
-        run: ./tests/CaptureSmoke.ps1 -Exe build/Release/MajinStream.exe
+        run: |
+          $dll = (Resolve-Path build/Release/TestCamera.dll).Path
+          $p = Start-Process regsvr32 -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
+          "TestCamera registered: $($p.ExitCode)"
+          ./tests/CaptureSmoke.ps1 -Exe build/Release/MajinStream.exe -Card 'MajinStream Test Card'
 
   publish:
     needs: [audio, picture, build]
