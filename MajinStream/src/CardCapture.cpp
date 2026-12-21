@@ -413,7 +413,8 @@ namespace
         winrt::com_ptr<IEnumPins> list;
         if (FAILED(filter->EnumPins(list.put())))
             return pins;
-        for (winrt::com_ptr<IPin> pin; list->Next(1, pin.put(), nullptr) == S_OK; pin = nullptr)
+        ULONG fetched = 0; // Some drivers insist on it
+        for (winrt::com_ptr<IPin> pin; list->Next(1, pin.put(), &fetched) == S_OK; pin = nullptr)
         {
             PIN_DIRECTION direction{};
             if (SUCCEEDED(pin->QueryDirection(&direction)) && direction == PINDIR_OUTPUT)
@@ -428,8 +429,9 @@ namespace
         if (FAILED(pin->EnumMediaTypes(types.put())) || !types)
             return false;
         AM_MEDIA_TYPE* mt = nullptr;
+        ULONG fetched = 0;
         bool found = false;
-        while (!found && types->Next(1, &mt, nullptr) == S_OK)
+        while (!found && types->Next(1, &mt, &fetched) == S_OK)
         {
             found = mt->majortype == major;
             DeleteType(mt);
@@ -563,6 +565,7 @@ struct CardCapture::Impl
         for (auto& pin : OutputPins(source.get()))
         {
             auto config = pin.try_as<IAMStreamConfig>();
+            Note("output pin: %s, video %s", config ? "configurable" : "fixed", Offers(pin.get(), MEDIATYPE_Video) ? "yes" : "no");
             if (!config || !Offers(pin.get(), MEDIATYPE_Video))
                 continue;
 
