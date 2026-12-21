@@ -1,6 +1,7 @@
 #pragma once
 #include "pch.h"
 #include "AudioPassthrough.h"
+#include "CardCapture.h"
 #include "Display.h"
 
 #include <chrono>

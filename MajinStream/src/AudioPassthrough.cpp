@@ -121,7 +121,10 @@ namespace
                 return false;
             WAVEFORMATEX format = PcmFormat();
             DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | AUDCLNT_STREAMFLAGS_NOPERSIST;
-            if (!Check(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kBufferDuration * 5, 0, &format, nullptr), L"Initialize recording") ||
+            HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, kBufferDuration * 5, 0, &format, nullptr);
+            // Windows counts a card's sound as a microphone.
+            if (!Check(hr, hr == E_ACCESSDENIED ? L"Windows no me deja: activa Configuración > Privacidad > Micrófono para apps de escritorio"
+                                                : L"Initialize recording") ||
                 !Check(client->GetService(IID_PPV_ARGS(capture.put())), L"Get capture service"))
                 return false;
             return Check(client->Start(), L"Start recording");
