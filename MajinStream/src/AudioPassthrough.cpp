@@ -429,37 +429,52 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
     // Process loopback includes session volume, so muting the replay itself would
     // also mute what Discord captures. It doesn't include the device's mute.
     // Without a silent device nothing is played: it must never be heard twice.
-    auto output = SilentOutput::Acquire(enumerator.get(), config.deviceId, m_rejected);
-    if (!output)
-    {
-        std::lock_guard lock(m_mutex);
-        m_status = {};
-        m_status.error = L"No hay ninguna salida de audio libre, así que el stream va sin sonido (no lo pongo por la que "
-                         L"escuchas). Conecta un monitor o unos altavoces que no uses y se activará solo.";
-        return;
-    }
-    HRESULT hr = S_OK;
-
+    std::unique_ptr<SilentOutput::Lease> output;
     winrt::com_ptr<IAudioClient> render;
-    winrt::check_hresult(output->Device()->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, render.put_void()));
-    WAVEFORMATEX format = FloatFormat();
-    winrt::check_hresult(render->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                                            AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
-                                                AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | AUDCLNT_STREAMFLAGS_NOPERSIST,
-                                            kBufferDuration, 0, &format, nullptr));
     winrt::handle renderEvent{ CreateEventW(nullptr, FALSE, FALSE, nullptr) };
-    winrt::check_hresult(render->SetEventHandle(renderEvent.get()));
+    WAVEFORMATEX format = FloatFormat();
+    HRESULT hr = S_OK;
+    for (auto skip = m_rejected; !render;)
+    {
+        output.reset();
+        output = SilentOutput::Acquire(enumerator.get(), config.deviceId, skip);
+        if (!output)
+        {
+            std::lock_guard lock(m_mutex);
+            m_status = {};
+            m_status.error = L"No hay ninguna salida de audio libre, así que el stream va sin sonido (no lo pongo por la que "
+                             L"escuchas). Conecta un monitor o unos altavoces que no uses y se activará solo.";
+            return;
+        }
+        // Some devices are listed but can't be opened, e.g. when another app holds
+        // them exclusively. Move on to the next one.
+        winrt::com_ptr<IAudioClient> client;
+        hr = output->Device()->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.put_void());
+        if (SUCCEEDED(hr))
+            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                    AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                                        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | AUDCLNT_STREAMFLAGS_NOPERSIST,
+                                    kBufferDuration, 0, &format, nullptr);
+        if (SUCCEEDED(hr))
+            hr = client->SetEventHandle(renderEvent.get());
+        if (SUCCEEDED(hr))
+            hr = client->Start();
+        if (SUCCEEDED(hr))
+            render = std::move(client);
+        else
+            skip.insert(output->Id());
+    }
+
     winrt::com_ptr<IAudioRenderClient> renderClient;
     winrt::check_hresult(render->GetService(IID_PPV_ARGS(renderClient.put())));
     // Also recover sessions left at zero (or muted) by previous versions or
-    // Windows' saved app volume. Do this for explicit devices as well.
+    // Windows' saved app volume.
     winrt::com_ptr<ISimpleAudioVolume> volume;
     winrt::check_hresult(render->GetService(IID_PPV_ARGS(volume.put())));
     winrt::check_hresult(volume->SetMasterVolume(1.f, nullptr));
     winrt::check_hresult(volume->SetMute(FALSE, nullptr));
     UINT32 bufferFrames = 0;
     winrt::check_hresult(render->GetBufferSize(&bufferFrames));
-    winrt::check_hresult(render->Start());
 
     std::map<DWORD, std::unique_ptr<ProcessCapture>> captures;
     struct Failure { std::wstring reason; ULONGLONG retryAt; };

@@ -235,26 +235,27 @@ int wmain(int argc, wchar_t** argv)
 
         TestRanking();
 
-        std::wstring listening, silent;
-        for (const auto& device : AudioPassthrough::EnumerateOutputDevices())
-            (device.isDefault ? listening : silent) = device.id;
+        // VB-Cable's two outputs share one stream: while the tone plays on one, the
+        // other can't be opened. That one stands in for a blocked device.
+        std::wstring listening, silent, blocked;
+        const auto devices = AudioPassthrough::EnumerateOutputDevices();
+        auto isCable = [](const AudioPassthrough::Device& d) { return d.name.find(L"VB-Audio") != std::wstring::npos; };
+        bool listeningOnCable = false;
+        for (const auto& d : devices)
+            if (d.isDefault)
+            {
+                listening = d.id;
+                listeningOnCable = isCable(d);
+            }
+        for (const auto& d : devices)
+            if (!d.isDefault)
+                (listeningOnCable && isCable(d) ? blocked : silent) = d.id;
         if (listening.empty() || silent.empty())
-            throw winrt::hresult_error(E_FAIL, L"The test needs a default output and another one");
-        PrintOutputs();
         {
-            auto volume = EndpointVolume(silent);
-            std::cout << "SetMute 0x" << std::hex << unsigned(volume->SetMute(TRUE, nullptr)) << std::dec << " read back:";
-            for (int i = 0; i < 6; ++i, Sleep(50))
-                std::cout << ' ' << Muted(silent);
-            volume->SetMute(FALSE, nullptr);
-            std::cout << std::endl;
-            auto enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
-            auto lease = SilentOutput::Acquire(enumerator.get(), silent, {});
-            std::cout << "lease=" << (lease != nullptr);
-            if (lease)
-                std::cout << " muted=" << lease->Muted() << " free=" << lease->Free(enumerator.get());
-            std::cout << std::endl;
+            PrintOutputs();
+            throw winrt::hresult_error(E_FAIL, L"The test needs a default output and another one");
         }
+        PrintOutputs();
         EndpointVolume(silent)->SetMute(FALSE, nullptr);
 
         Child source(L"--source");
@@ -287,6 +288,12 @@ int wmain(int argc, wchar_t** argv)
             Expect(!Muted(listening), "the default output is never muted");
             const DWORD a = ExitCode(automatic, 5000), b = ExitCode(onDefault, 5000);
             Expect((a == 0 || a == 2) && (b == 0 || b == 2), "it finds a silent output or says there is none");
+        }
+        if (!blocked.empty())
+        {
+            Child relay(relayArgs(blocked, 2500));
+            const DWORD code = ExitCode(relay, 6000);
+            Expect((code == 0 || code == 2) && !Muted(blocked), "an output that can't be opened is skipped and left as it was");
         }
         {
             Child relay(relayArgs(silent, 30000));

@@ -32,17 +32,24 @@ jobs:
       - name: Virtual outputs
         run: |
           Start-Service audiosrv
-          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile vb.zip
-          Expand-Archive vb.zip vb
-          foreach ($cat in Get-ChildItem vb -Filter *.cat) {
-            $cert = (Get-AuthenticodeSignature $cat.FullName).SignerCertificate
+          function Trust($file) {
+            $cert = (Get-AuthenticodeSignature $file).SignerCertificate
             if ($cert) {
-              [IO.File]::WriteAllBytes("$PWD\vb.cer", $cert.Export('Cert'))
-              Import-Certificate vb.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+              [IO.File]::WriteAllBytes("$PWD\driver.cer", $cert.Export('Cert'))
+              Import-Certificate driver.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
             }
           }
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile vb.zip
+          Expand-Archive vb.zip vb
+          Get-ChildItem vb -Filter *.cat | ForEach-Object { Trust $_.FullName }
           $p = Start-Process vb\VBCABLE_Setup_x64.exe -ArgumentList '-i', '-h' -PassThru
           if (-not $p.WaitForExit(60000)) { throw "VB-Cable setup timed out" }
+          Invoke-WebRequest https://github.com/duncanthrax/scream/releases/download/4.0/Scream4.0.zip -OutFile scream.zip
+          Expand-Archive scream.zip scream
+          Trust scream\Install\driver\x64\Scream.sys
+          Trust scream\Install\driver\x64\Scream.cat
+          & scream\Install\helpers\devcon-x64.exe install scream\Install\driver\x64\Scream.inf *Scream
+          Start-Sleep 5
 
       - name: Build
         run: |
