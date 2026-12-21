@@ -37,6 +37,7 @@ add_executable(MajinStream WIN32
     src/Gpu.cpp
     src/OutputWindow.cpp
     src/Panel.cpp
+    src/Picture.cpp
     src/Settings.cpp
     src/SilentOutput.cpp
     src/Tonemapper.cpp
@@ -61,4 +62,19 @@ if(HDR_HELPER_AUDIO_TESTS)
     target_link_libraries(AudioPassthroughSmoke PRIVATE mmdevapi windowsapp ole32 user32 advapi32 dwmapi)
     add_test(NAME AudioPassthroughSmoke COMMAND AudioPassthroughSmoke)
     set_tests_properties(AudioPassthroughSmoke PROPERTIES TIMEOUT 90)
+endif()
+
+# Colour accuracy of the conversion, measured on real shader output (WARP is enough).
+option(MAJINSTREAM_PICTURE_TESTS "Build the picture tests" OFF)
+if(MAJINSTREAM_PICTURE_TESTS)
+    enable_testing()
+    add_executable(PictureTest tests/PictureTest.cpp src/Display.cpp src/Edid.cpp src/Gpu.cpp src/Picture.cpp
+        src/Settings.cpp src/Tonemapper.cpp)
+    target_include_directories(PictureTest PRIVATE src)
+    target_compile_definitions(PictureTest PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+    target_compile_options(PictureTest PRIVATE /W4 /permissive- /utf-8 /EHsc /bigobj)
+    target_precompile_headers(PictureTest PRIVATE src/pch.h)
+    target_link_libraries(PictureTest PRIVATE d3d11 dxgi d3dcompiler windowsapp shell32 user32 ole32 advapi32)
+    add_test(NAME PictureTest COMMAND PictureTest)
+    set_tests_properties(PictureTest PROPERTIES TIMEOUT 90)
 endif()

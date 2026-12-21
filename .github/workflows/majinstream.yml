@@ -62,8 +62,33 @@ jobs:
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure -V
 
+  # Colores medidos en la salida real del shader y una captura de ventana de principio a fin.
+  video:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: MajinStream
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64 -DMAJINSTREAM_PICTURE_TESTS=ON
+          cmake --build build --config Release --parallel
+
+      - name: Picture
+        run: ctest --test-dir build -C Release --output-on-failure -V
+
+      - name: Capture
+        if: always()
+        timeout-minutes: 3
+        run: ./tests/CaptureSmoke.ps1 -Exe build/Release/MajinStream.exe
+
   build:
-    needs: audio
+    needs: [audio, video]
     runs-on: windows-latest
     defaults:
       run:

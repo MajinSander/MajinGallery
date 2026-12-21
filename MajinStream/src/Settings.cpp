@@ -8,7 +8,7 @@ namespace
     constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     constexpr wchar_t kRunValue[] = L"MajinStream";
 
-    std::wstring SettingsPath()
+    std::wstring DefaultPath()
     {
         PWSTR appData = nullptr;
         std::wstring path;
@@ -46,9 +46,10 @@ namespace
     }
 }
 
-void Settings::Load()
+void Settings::Load(std::wstring path)
 {
-    auto path = SettingsPath();
+    if (path.empty())
+        path = DefaultPath();
     if (path.empty())
         return;
     mode = static_cast<TonemapMode>(ReadInt(path, kSection, L"Mode", 0, 0, 3));
@@ -69,9 +70,10 @@ void Settings::Load()
     audioDevice = ReadString(path, kAudioSection, L"Device");
 }
 
-void Settings::Save() const
+void Settings::Save(std::wstring path) const
 {
-    auto path = SettingsPath();
+    if (path.empty())
+        path = DefaultPath();
     if (path.empty())
         return;
     Write(path, kSection, L"Mode", static_cast<int>(mode));

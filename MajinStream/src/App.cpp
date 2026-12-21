@@ -1,5 +1,6 @@
 #include "App.h"
 #include "Panel.h"
+#include "Picture.h"
 #include "WindowUtil.h"
 
 #include <DirectXPackedVector.h>
@@ -16,48 +17,19 @@ App::~App()
         CloseHandle(m_frameEvent);
 }
 
-namespace
-{
-    // BT.2408 reference white: where HDR games put paper white (UI, white walls)
-    // by default, and what MajinGallery's SDR export maps to SDR white.
-    constexpr float kReferenceWhite = 203.f;
-}
-
-// Paper white of the picture, which becomes SDR 100% white. SDR content is
-// composed by Windows at the "SDR content brightness" level, so mapping that
-// level to white gives back exactly the picture the game would draw in SDR.
 float App::EffectiveWhite() const
 {
-    if (settings.sdrWhiteNits > 0)
-        return float(settings.sdrWhiteNits);
-    if (!m_display.hdr)
-        return 80.f; // An SDR display: scRGB 1.0 is already white.
-    return m_contentIsHdr ? kReferenceWhite : m_display.sdrWhiteNits;
+    return PictureWhite(settings, m_display, m_contentIsHdr);
 }
 
-// Brightest level the picture can reach. For an HDR game it's the peak the
-// source monitor reports in its EDID (games calibrate to it, and the monitor
-// clips above it). SDR content never goes past white, so nothing is compressed.
 float App::EffectivePeak() const
 {
-    float white = EffectiveWhite();
-    if (settings.peakNits > 0)
-        return std::max(float(settings.peakNits), white);
-    if (!m_display.hdr || !m_contentIsHdr)
-        return white;
-    return std::max(m_display.SourcePeakNits(), white);
+    return PicturePeak(settings, m_display, m_contentIsHdr);
 }
 
 TonemapParams App::Params() const
 {
-    TonemapParams p;
-    p.mode = settings.mode;
-    p.sdrWhiteNits = EffectiveWhite();
-    p.peakNits = EffectivePeak();
-    p.rolloffStart = settings.rolloffStart / 100.f;
-    p.gamutCompression = settings.gamutCompression;
-    GamutLimits(m_display.edid, p.gamutLimits);
-    return p;
+    return PictureParams(settings, m_display, m_contentIsHdr);
 }
 
 void App::CheckContentBrightness()

@@ -1,0 +1,52 @@
+# Captures a real animated window with MajinStream and checks that frames keep
+# flowing, with the control panel minimized and with it on screen.
+param([Parameter(Mandatory)][string]$Exe)
+$ErrorActionPreference = 'Stop'
+$statusPath = Join-Path $env:APPDATA 'MajinStream\status.json'
+$failures = 0
+
+$window = @'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$form = New-Object Windows.Forms.Form
+$form.Text = 'Juego de prueba'
+$form.ClientSize = '800,600'
+$timer = New-Object Windows.Forms.Timer
+$timer.Interval = 15
+$script:n = 0
+$timer.Add_Tick({ $script:n = ($script:n + 5) % 256; $form.BackColor = [Drawing.Color]::FromArgb($script:n, 80, 200) })
+$timer.Start()
+[Windows.Forms.Application]::Run($form)
+'@
+$script = Join-Path ([IO.Path]::GetTempPath()) 'majinstream-window.ps1'
+Set-Content $script $window -Encoding utf8
+$game = Start-Process pwsh -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-File', $script -PassThru
+Start-Sleep 5
+
+function Measure-Stream($name) {
+  # The first readings include the start-up; the status is rewritten every 2 s.
+  Start-Sleep 6
+  $fps = @()
+  foreach ($i in 1..4) {
+    $s = Get-Content $statusPath -Raw | ConvertFrom-Json
+    $fps += $s.fps
+    Start-Sleep 2
+  }
+  $low = ($fps | Measure-Object -Minimum).Minimum
+  if ($s.capturing -and $low -ge 15) { "PASS ${name}: fps $($fps -join ', ')" }
+  else { $script:failures++; "FAIL ${name}: capturing=$($s.capturing) source=$($s.source) fps $($fps -join ', ')" }
+}
+
+Remove-Item $statusPath -ErrorAction SilentlyContinue
+$app = Start-Process $Exe -ArgumentList '--minimized', '--game=pwsh.exe' -PassThru
+try {
+  Measure-Stream 'panel minimized'
+  Start-Process $Exe -ArgumentList '--show' -Wait
+  Measure-Stream 'panel on screen'
+  Start-Process $Exe -ArgumentList '--quit' -Wait
+  if (-not $app.WaitForExit(10000)) { $failures++; 'FAIL MajinStream did not close' }
+}
+finally {
+  foreach ($p in $app, $game) { if (-not $p.HasExited) { $p.Kill() } }
+}
+"$failures failures"
+exit $failures

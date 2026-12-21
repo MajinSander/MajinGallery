@@ -29,8 +29,9 @@ struct Settings
     int audioMode = 0;          // 0 = the captured window's app (all apps for a display), 1 = all apps
     std::wstring audioDevice;   // Output device to replay into; empty = pick a silent one
 
-    void Load();
-    void Save() const;
+    // An empty path is %APPDATA%\\MajinStream\\settings.ini.
+    void Load(std::wstring path = {});
+    void Save(std::wstring path = {}) const;
 
     // "Start with Windows", kept in the HKCU Run key rather than the settings file.
     static bool StartsWithWindows();
