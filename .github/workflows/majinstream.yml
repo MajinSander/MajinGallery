@@ -127,6 +127,10 @@ jobs:
           path: MajinStream/ui-screenshot.png
           if-no-files-found: ignore
 
+      - name: Panel test
+        timeout-minutes: 2
+        run: ./tests/PanelSmoke.ps1 -Exe build/Release/MajinStream.exe
+
       - name: Capture test
         timeout-minutes: 3
         run: |
