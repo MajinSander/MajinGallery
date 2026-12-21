@@ -21,24 +21,27 @@ aparte: cada uno funciona solo y pueden comunicarse entre sí.
 
 ## Qué hace
 
-- **Todo automático.** Mide el brillo de cada fotograma:
+- **La imagen se ajusta sola.** Mide el brillo del juego:
   - Si el juego va en **SDR**, lo transmite tal cual: el blanco SDR de Windows pasa a
-    ser el blanco del stream, sin compresión. Idéntico a jugar en SDR.
+    ser el blanco del stream y cada color llega con su valor original.
   - Si el juego va en **HDR**, el blanco del juego (203 nits, el estándar BT.2408 y lo
-    mismo que el export SDR de MajinGallery) pasa a ser el blanco SDR, y las luces se
-    comprimen con la curva Mobius hasta el pico de tu monitor.
+    mismo que el export SDR de MajinGallery) pasa a ser el blanco SDR. Hasta unos 140
+    nits el brillo se queda igual, y las luces de ahí en adelante se comprimen con la
+    curva Mobius hasta el pico de tu monitor.
 - **Usa el EDID de tus monitores.** El pico de brillo, el mínimo, la media y el gamut
   salen de lo que dice el propio monitor HDR donde está el juego. La pestaña
   *Pantallas* los muestra para cada monitor (la MSI como origen, la BenQ como
   referencia SDR).
 - **Colores fuera de sRGB recogidos, no recortados.** Lo que tu monitor HDR muestra
   más allá de sRGB se mete dentro de forma suave, sin cambiar el tono, en vez de
-  recortarse por canal.
+  recortarse por canal. Los colores vivos que ya caben en sRGB casi no se tocan.
 - **El nombre del juego en Discord.** La ventana de salida se llama como el juego, así
   que en Discord aparece su nombre y no el del programa.
-- **Se captura solo.** Al abrir el último juego que usaste, MajinStream empieza a
-  capturarlo. Si lo cierras, espera a que lo vuelvas a abrir. Si pulsas *Parar*, no
-  lo vuelve a coger hasta que reinicies el juego.
+- **Tú eliges qué transmites, cada vez.** Seleccionas la ventana y pulsas
+  *Transmitir*. El programa nunca empieza a capturar por su cuenta.
+- **No molesta mientras juegas.** Las ventanas y las pantallas se miran al abrir el
+  programa, al pulsar *Transmitir* y con el botón *Actualizar*, no cada pocos
+  segundos. El panel deja de dibujarse cuando está tapado o minimizado.
 - **Sin límite de FPS.** Si el juego va a 120, la salida va a 120.
 - **La salida va sola a la pantalla HDR.** Con un monitor HDR y otro SDR conectados,
   Discord oscurece las ventanas que están en el SDR.
@@ -49,7 +52,7 @@ aparte: cada uno funciona solo y pueden comunicarse entre sí.
 - **Iniciar con Windows**, minimizado.
 - **Ajustes manuales escondidos.** En *Imagen > Ajustes manuales* puedes fijar el
   blanco, el pico, la curva (SDR nativo, BT.2390, Reinhard o Recorte), dónde empieza
-  la compresión y la recogida de colores.
+  la compresión, la viveza y la recogida de colores.
 
 ## Requisitos
 
@@ -62,8 +65,8 @@ aparte: cada uno funciona solo y pueden comunicarse entre sí.
 
 1. Abre `MajinStream.exe` y el juego en **ventana sin bordes** (la pantalla completa
    exclusiva no se puede capturar).
-2. La primera vez, elige la ventana del juego en *Fuente*. Las siguientes veces se
-   captura solo.
+2. En *Fuente*, elige la ventana del juego y pulsa **Transmitir**. Si no sale en la
+   lista, pulsa *Actualizar*.
 3. En Discord, comparte pantalla, abre **Aplicaciones** y elige la ventana con el
    nombre del juego y el icono de MajinStream (no la del juego, ni *MajinStream ·
    Ajustes*). Activa **Sonido**.
@@ -77,6 +80,8 @@ aparte: cada uno funciona solo y pueden comunicarse entre sí.
 - **Desactiva Auto HDR** en Windows si no lo necesitas: convierte juegos SDR en HDR.
 - Si un juego HDR tiene ajuste de *paper white* / brillo de interfaz, déjalo en 203
   nits o pon el mismo valor en *Ajustes manuales > Blanco del juego*.
+- Si cambias el HDR o el brillo SDR de Windows, o mueves el juego de monitor,
+  mientras transmites, pulsa *Actualizar*.
 - Los ajustes se guardan en `%APPDATA%\MajinStream\settings.ini`.
 
 ## Audio sin oírlo doble
@@ -102,16 +107,18 @@ la copia que ya está abierta:
 
 | Opción | Qué hace |
 | --- | --- |
-| `--game=juego.exe` | Captura ese juego (ahora o en cuanto se abra) y lo recuerda |
+| `--game=juego.exe` | Captura ese juego, si está abierto |
 | `--display=N` | Captura la pantalla N (empezando en 1) |
 | `--stop` | Para la captura |
+| `--status` | Actualiza `status.json` ahora |
 | `--show` | Muestra el panel |
 | `--minimized` | Al arrancar, empieza minimizado |
 | `--quit` | Cierra MajinStream |
 
-El estado se escribe en `%APPDATA%\MajinStream\status.json` cuando cambia:
+El estado se escribe en `%APPDATA%\MajinStream\status.json` al empezar, al parar, al
+detectar HDR y con cada opción de la tabla:
 `capturing`, `source`, `exe`, `streamTitle`, `hdrContent`, `whiteNits`, `peakNits`,
-`fps` y `pid`.
+`fps`, `error` y `pid`.
 
 ## Cómo funciona
 
@@ -125,7 +132,8 @@ Windows describe el escritorio HDR en *scRGB*: luz lineal donde 1,0 son 80 nits.
 shader pasa cada píxel a nits, lo divide entre el blanco del juego, comprime las
 luces con Mobius para que el pico del monitor caiga justo en el blanco, escala el
 color por la proporción del canal más brillante (para que no cambie el tono) y lo
-escribe con la curva sRGB, igual que lo codificaría un juego en SDR.
+escribe con la curva sRGB, igual que lo codificaría un juego en SDR. En HDR añade un
+tramado de medio nivel para que los degradados no salgan a franjas.
 
 Un segundo pase reduce cada fotograma a 32×18 celdas con su máximo, unas cinco veces
 por segundo, para saber si el contenido supera el blanco SDR (es decir, si es HDR).
@@ -141,6 +149,9 @@ cmake --build build --config Release
 
 El ejecutable queda en `build\Release\MajinStream.exe`. CMake descarga Dear ImGui.
 GitHub Actions lo compila en cada cambio y publica una pre-release `stream-v…`.
+
+Las pruebas miden colores en la salida real del shader (`tests/PictureTest.cpp`),
+capturan una ventana de verdad (`tests/CaptureSmoke.ps1`) y comprueban el audio.
 
 ## Licencia
 
