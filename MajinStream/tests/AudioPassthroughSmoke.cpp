@@ -8,14 +8,21 @@
 
 namespace
 {
+    std::wstring OwnPath()
+    {
+        wchar_t path[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
+        return path;
+    }
+
     struct Child
     {
         winrt::handle process;
-        explicit Child(const std::wstring& args)
+        explicit Child(const std::wstring& args, std::wstring path = {})
         {
-            wchar_t path[MAX_PATH]{};
-            GetModuleFileNameW(nullptr, path, ARRAYSIZE(path));
-            std::wstring command = L"\"" + std::wstring(path) + L"\" " + args;
+            if (path.empty())
+                path = OwnPath();
+            std::wstring command = L"\"" + path + L"\" " + args;
             STARTUPINFOW startup{ sizeof(startup) };
             startup.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
             startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -76,6 +83,22 @@ namespace
             Sleep(5);
         }
         render->Stop();
+    }
+
+    // Discord keeps a session like this one open on nearly every output.
+    void OpenWithoutPlaying(const std::wstring& deviceId)
+    {
+        auto enumerator = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
+        winrt::com_ptr<IMMDevice> device;
+        winrt::check_hresult(enumerator->GetDevice(deviceId.c_str(), device.put()));
+        winrt::com_ptr<IAudioClient> render;
+        winrt::check_hresult(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, render.put_void()));
+        auto format = FloatFormat();
+        winrt::check_hresult(render->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_NOPERSIST,
+            kBufferDuration, 0, &format, nullptr));
+        winrt::com_ptr<IAudioRenderClient> output;
+        winrt::check_hresult(render->GetService(IID_PPV_ARGS(output.put())));
+        Sleep(60000);
     }
 
     // Replays like the app does. Exit code 0: sound went out; 2: refused for lack of a silent output.
@@ -226,6 +249,11 @@ int wmain(int argc, wchar_t** argv)
             Tone(argc > 2 ? argv[2] : L"");
             return 0;
         }
+        if (mode == L"--open")
+        {
+            OpenWithoutPlaying(argv[2]);
+            return 0;
+        }
         if (mode == L"--relay")
             return Relay(std::stoul(argv[2]), argv[3], std::stoul(argv[4]));
 
@@ -283,6 +311,20 @@ int wmain(int argc, wchar_t** argv)
             Expect(!Muted(listening) && onlyTheGame(), "nothing extra plays where the user listens");
             Expect(ExitCode(relay, 5000) == 0, "the replay reports sound");
             Expect(!Muted(silent), "the output is unmuted afterwards");
+        }
+        {
+            const std::wstring discordPath = OwnPath().substr(0, OwnPath().find_last_of(L'\\') + 1) + L"DiscordTest.exe";
+            winrt::check_bool(CopyFileW(OwnPath().c_str(), discordPath.c_str(), FALSE));
+            {
+                Child discord(L"--open \"" + silent + L"\"", discordPath);
+                Sleep(1500);
+                PrintOutputs();
+                Child relay(relayArgs(silent, 4000));
+                Sleep(2500);
+                const bool muted = Muted(silent);
+                Expect(ExitCode(relay, 5000) == 0 && muted, "an output Discord has open without playing can still be used");
+            }
+            DeleteFileW(discordPath.c_str());
         }
         {
             // Automatic, and asking for the default output: a silent one or nothing.
