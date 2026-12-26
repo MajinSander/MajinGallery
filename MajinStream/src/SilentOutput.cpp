@@ -46,14 +46,25 @@ namespace
         return false;
     }
 
-    // Another app is playing on the device, or Discord has it open for the call.
-    bool UsedByOthers(IMMDevice* device)
+    struct Usage
     {
+        std::wstring playing;     // An app that is playing on the device, or empty
+        bool discordOpen = false; // Discord has it open, playing or not
+    };
+
+    // Discord and some games open every output without playing on it, so only an
+    // active session counts as use. During a call Discord's is always active.
+    Usage GetUsage(IMMDevice* device)
+    {
+        Usage usage;
         winrt::com_ptr<IAudioSessionManager2> manager;
         winrt::com_ptr<IAudioSessionEnumerator> sessions;
         if (FAILED(device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, manager.put_void())) ||
             FAILED(manager->GetSessionEnumerator(sessions.put())))
-            return true; // Can't tell, so don't risk muting it.
+        {
+            usage.playing = L"otra app"; // Can't tell, so don't risk muting it.
+            return usage;
+        }
         int count = 0;
         sessions->GetCount(&count);
         for (int i = 0; i < count; ++i)
@@ -68,11 +79,12 @@ namespace
                 state == AudioSessionStateExpired || FAILED(control2->GetProcessId(&pid)) || pid == 0 ||
                 pid == GetCurrentProcessId())
                 continue;
-            if (state == AudioSessionStateActive ||
-                _wcsnicmp(WindowUtil::ProcessExe(pid).c_str(), L"Discord", 7) == 0)
-                return true;
+            const std::wstring exe = WindowUtil::ProcessExe(pid);
+            usage.discordOpen |= _wcsnicmp(exe.c_str(), L"Discord", 7) == 0;
+            if (state == AudioSessionStateActive)
+                usage.playing = exe.empty() ? L"otra app" : exe;
         }
-        return false;
+        return usage;
     }
 
     void RememberMuted(const std::wstring& id)
@@ -145,14 +157,15 @@ bool SilentOutput::Lease::Muted() const
 
 bool SilentOutput::Lease::Free(IMMDeviceEnumerator* enumerator) const
 {
-    return !IsDefault(enumerator, m_id) && !UsedByOthers(m_device.get());
+    return !IsDefault(enumerator, m_id) && GetUsage(m_device.get()).playing.empty();
 }
 
 std::unique_ptr<SilentOutput::Lease> SilentOutput::Acquire(IMMDeviceEnumerator* enumerator, const std::wstring& preferredId,
-                                                           const std::set<std::wstring>& excluded)
+                                                           const std::set<std::wstring>& excluded, std::wstring* why)
 {
     struct Entry
     {
+        bool discordOpen;
         int rank;
         std::wstring id, name;
         winrt::com_ptr<IMMDevice> device;
@@ -179,16 +192,28 @@ std::unique_ptr<SilentOutput::Lease> SilentOutput::Acquire(IMMDeviceEnumerator* 
             c.formFactor = form.uintVal;
         PropVariantClear(&form);
         e.rank = !preferredId.empty() && e.id == preferredId ? -1000 : Rank(c);
-        if (e.rank == -1 || excluded.count(e.id))
+        const Usage usage = GetUsage(e.device.get());
+        const std::wstring reason = IsDefault(enumerator, e.id) ? L"es la que escuchas"
+                                    : e.rank == -1             ? L"es virtual y puede llevar a otra parte"
+                                    : excluded.count(e.id)     ? L"no ha funcionado"
+                                    : !usage.playing.empty()   ? L"la usa " + usage.playing
+                                                               : L"";
+        if (!reason.empty())
+        {
+            if (why)
+                *why += L"\n- " + e.name + L": " + reason;
             continue;
+        }
+        // The one Discord has open could be the one chosen for calls: leave it for last.
+        e.discordOpen = usage.discordOpen && e.rank != -1000;
         entries.push_back(std::move(e));
     }
-    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.rank < b.rank; });
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        return a.discordOpen != b.discordOpen ? b.discordOpen : a.rank < b.rank;
+    });
 
     for (auto& e : entries)
     {
-        if (IsDefault(enumerator, e.id) || UsedByOthers(e.device.get()))
-            continue;
         try
         {
             return std::make_unique<Lease>(e.device, e.id, e.name);
@@ -196,6 +221,8 @@ std::unique_ptr<SilentOutput::Lease> SilentOutput::Acquire(IMMDeviceEnumerator* 
         catch (winrt::hresult_error const&)
         {
             // Can't be muted; try the next one.
+            if (why)
+                *why += L"\n- " + e.name + L": no se deja silenciar";
         }
     }
     return nullptr;

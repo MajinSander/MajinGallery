@@ -487,13 +487,14 @@ void AudioPassthrough::RunPipeline(const Config& config, uint64_t generation)
     for (auto skip = m_rejected; !render;)
     {
         output.reset();
-        output = SilentOutput::Acquire(enumerator.get(), config.deviceId, skip);
+        std::wstring why;
+        output = SilentOutput::Acquire(enumerator.get(), config.deviceId, skip, &why);
         if (!output)
         {
             std::lock_guard lock(m_mutex);
             m_status = {};
             m_status.error = L"No hay ninguna salida de audio libre, así que el stream va sin sonido (no lo pongo por la que "
-                             L"escuchas). Conecta un monitor o unos altavoces que no uses y se activará solo.";
+                             L"escuchas). En cuanto una quede libre se activará solo:" + why;
             return;
         }
         // Some devices are listed but can't be opened, e.g. when another app holds

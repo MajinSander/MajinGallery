@@ -107,9 +107,10 @@ del dispositivo. MajinStream lo aprovecha:
   monitor por HDMI o DisplayPort y después otras salidas físicas.
 - La silencia mientras transmite y la deja como estaba al parar. Si el programa se
   cierra de golpe, la restaura al volver a abrirlo.
-- Nunca usa tu salida predeterminada, ni una en la que suene otro programa, ni la que
-  tenga abierta Discord. Si empiezas a usar la elegida, la suelta y busca otra.
-- Si no hay ninguna libre, el stream va sin sonido y la pestaña *Audio* lo avisa.
+- Nunca usa tu salida predeterminada ni una en la que suene otro programa, incluida la
+  de tus llamadas de Discord. Si empiezas a usar la elegida, la suelta y busca otra.
+- Si no hay ninguna libre, el stream va sin sonido y la pestaña *Audio* lo avisa y dice
+  por qué se descarta cada una.
 - Las salidas virtuales de otros programas (Sonar, Voicemeeter, VB-Cable) y las
   Bluetooth no se eligen solas, porque pueden acabar en tus cascos o en tu micrófono.
 

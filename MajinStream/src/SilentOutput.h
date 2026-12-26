@@ -53,9 +53,10 @@ namespace SilentOutput
     };
 
     // The preferred device if it can be used silently, otherwise the best free one.
-    // Null when there is none; the replay must then not play at all.
+    // Null when there is none; the replay must then not play at all. why gets a line
+    // per output that was passed over.
     std::unique_ptr<Lease> Acquire(IMMDeviceEnumerator* enumerator, const std::wstring& preferredId,
-                                   const std::set<std::wstring>& excluded);
+                                   const std::set<std::wstring>& excluded, std::wstring* why = nullptr);
 
     // Unmutes devices we left muted because the app was killed or the monitor was
     // off at the time. Skips the one in use now, if any.
