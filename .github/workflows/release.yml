@@ -16,8 +16,8 @@ permissions:
 
 jobs:
   build:
-    # Las releases de la app de Android (android-v*) no son del programa del PC.
-    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'android-') }}
+    # Las releases de la app de Android (android-v*) y de MajinStream (stream-v*) no son del programa del PC.
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'android-') && !startsWith(github.event.release.tag_name || inputs.tag, 'stream-') }}
     runs-on: windows-latest
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}

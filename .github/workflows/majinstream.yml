@@ -1,0 +1,183 @@
+# Compila MajinStream (carpeta MajinStream/, C++ nativo) en cada cambio y deja el .exe
+# como artefacto. En cada push publica además una pre-release stream-vX.Y.Z-N con el
+# .exe, marcada como pre-release para que el actualizador de MajinGallery no la coja.
+name: MajinStream
+
+on:
+  push:
+    paths:
+      - 'MajinStream/**'
+      - '.github/workflows/majinstream.yml'
+  pull_request:
+    paths:
+      - 'MajinStream/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # Prueba real del audio: dos salidas virtuales, un tono y la misma captura por app que usa Discord.
+  audio:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: MajinStream
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Virtual outputs
+        timeout-minutes: 4
+        run: |
+          Start-Service audiosrv
+          function Trust($file) {
+            $cert = (Get-AuthenticodeSignature $file).SignerCertificate
+            if ($cert) {
+              [IO.File]::WriteAllBytes("$PWD\driver.cer", $cert.Export('Cert'))
+              Import-Certificate driver.cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+            }
+          }
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile vb.zip
+          Expand-Archive vb.zip vb
+          Get-ChildItem vb -Filter *.cat | ForEach-Object { Trust $_.FullName }
+          $p = Start-Process vb\VBCABLE_Setup_x64.exe -ArgumentList '-i', '-h' -PassThru
+          if (-not $p.WaitForExit(60000)) { throw "VB-Cable setup timed out" }
+          # Un segundo dispositivo independiente: las dos salidas de VB-Cable comparten flujo.
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/HiFiCableAsioBridgeSetup_v1007.zip -OutFile hifi.zip
+          Expand-Archive hifi.zip hifi
+          Get-ChildItem hifi -Recurse -Include *.cat, *.sys, *.exe | ForEach-Object { Trust $_.FullName; $_.FullName }
+          $setup = Get-ChildItem hifi -Recurse -Filter *Setup*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '-i', '-h' -PassThru
+          if (-not $p.WaitForExit(60000)) { "HiFi Cable setup timed out"; $p.Kill() }
+          Start-Sleep 5
+          # Las grabadoras cuentan como micrófono y en el servidor vienen bloqueadas.
+          foreach ($root in 'HKLM:', 'HKCU:') {
+            foreach ($key in 'microphone', 'microphone\NonPackaged') {
+              $path = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
+              New-Item $path -Force | Out-Null
+              Set-ItemProperty $path Value Allow
+            }
+          }
+
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64 -DHDR_HELPER_AUDIO_TESTS=ON
+          cmake --build build --config Release --target AudioPassthroughSmoke AudioCardTest --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure -V
+
+  # Colores medidos en la salida real del shader.
+  picture:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: MajinStream
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build
+        run: |
+          cmake -S . -B build -A x64 -DMAJINSTREAM_PICTURE_TESTS=ON
+          cmake --build build --config Release --target PictureTest --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure -V
+
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: MajinStream
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DMAJINSTREAM_TEST_CAMERA=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MajinStream
+          path: MajinStream/build/Release/MajinStream.exe
+
+      - name: UI screenshot
+        continue-on-error: true
+        run: |
+          $out = Join-Path $PWD "ui-screenshot.png"
+          $p = Start-Process build/Release/MajinStream.exe -ArgumentList "--screenshot=$out" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Timed out waiting for the screenshot" }
+          Get-Item $out
+
+      - name: Upload screenshot
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshot
+          path: MajinStream/ui-screenshot.png
+          if-no-files-found: ignore
+
+      - name: Panel test
+        timeout-minutes: 2
+        run: ./tests/PanelSmoke.ps1 -Exe build/Release/MajinStream.exe
+
+      - name: Capture test
+        timeout-minutes: 3
+        run: |
+          $dll = (Resolve-Path build/Release/TestCamera.dll).Path
+          $p = Start-Process regsvr32 -ArgumentList '/s', "`"$dll`"" -Wait -PassThru
+          "TestCamera registered: $($p.ExitCode)"
+          ./tests/CaptureSmoke.ps1 -Exe build/Release/MajinStream.exe -Card 'MajinStream Test Card'
+
+  publish:
+    needs: [audio, picture, build]
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: MajinStream
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: MajinStream
+          path: MajinStream/dist
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: ui-screenshot
+          path: MajinStream/dist
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $m = Select-String -Path CMakeLists.txt -Pattern 'project\(MajinStream VERSION ([0-9.]+)'
+          $v = $m.Matches[0].Groups[1].Value
+          "tag=stream-v$v-$env:GITHUB_RUN_NUMBER" >> $env:GITHUB_OUTPUT
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Publish pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: MajinStream ${{ steps.version.outputs.version }} (build ${{ github.run_number }})
+          body_path: MajinStream/docs/release-notes/v${{ steps.version.outputs.version }}.md
+          prerelease: true
+          fail_on_unmatched_files: false
+          files: |
+            MajinStream/dist/MajinStream.exe
+            MajinStream/dist/ui-screenshot.png
