@@ -114,7 +114,8 @@ async function indexOriginals(dirs, cache) {
     const st = await statSafe(o.file);
     if (!st) return;
     o.size = st.size;
-    const key = `${o.file}|${st.size}|${Math.round(st.mtimeMs)}`;
+    // "v2": desde 0.3.1 también se leen bits y brillo (MaxCLL, masterización).
+    const key = `v2|${o.file}|${st.size}|${Math.round(st.mtimeMs)}`;
     let info = cache.get('hdr', key);
     if (!info) {
       info = media.imageInfo(await readHead(o.file), o.ext);
@@ -168,6 +169,11 @@ const publicOriginal = (o) => ({
   hdr: !!o.hdr,
   primaries: o.primaries,
   transfer: o.transfer,
+  bitDepth: o.bitDepth,
+  maxCll: o.maxCll,
+  maxFall: o.maxFall,
+  masteringMax: o.masteringMax,
+  viewable: o.viewable !== false,
 });
 
 // Originales cuya JPG de Steam ya no existe: siguen siendo capturas.
